@@ -1,1 +1,1 @@
-{"name":"triad-realms","private":true,"scripts":{"start":"node server.js"}}
+{"name":"triad-realms","private":true,"engines":{"node":">=18"},"scripts":{"start":"node server.js"}}

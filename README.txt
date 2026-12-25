@@ -1,16 +1,18 @@
-Triad Realms - multiplayer server
+Triad Realms - server with accounts and multiplayer
 
-Try it on your own computer (needs Node.js 18 or newer):
-  1. Unzip, open a terminal in the folder, run:  node server.js
-  2. Open http://localhost:3000
-  3. Others on the same Wi-Fi open http://YOUR-COMPUTER-IP:3000
+Render:
+  1. upstash.com: create a Redis database. Copy UPSTASH_REDIS_REST_URL and
+     UPSTASH_REDIS_REST_TOKEN from its REST section.
+  2. Upload server.js, index.html, package.json and README.txt to your GitHub repository.
+  3. Render: New > Web Service > your repository.
+     Build command: npm install     Start command: node server.js
+     Health check path: /health
+  4. Environment: add both Upstash values with those exact names.
+     Optional: MAX_PLAYERS (default 40).
+  5. Deploy. Never put the token in GitHub.
 
-Play over the internet:
-  Put these files on a host that runs Node web services (for example Render,
-  Railway or Fly.io). Start command: node server.js
-  Share the web address the host gives you. Run a single instance.
+At home (Node 18 or newer): node server.js, then open http://localhost:3000
 
 Notes:
-  - Heroes are saved in each player's browser. Your hero on Claude does not carry over.
-  - There are no accounts or passwords, and a determined player could cheat.
-    Share the address with people you trust.
+  - There is no password reset.
+  - Values are range-checked, but game logic runs in the browser, so cheating is still possible.
