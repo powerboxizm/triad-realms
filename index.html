@@ -128,7 +128,7 @@ input{font:16px var(--body);padding:9px;border-radius:6px;border:1px solid var(-
   try{
    await api(path,"POST",{username,password});
    // a hero made before accounts existed can move into the new account
-   if(path==="register"&&old&&$("keep").checked){await api("hero","PUT",JSON.parse(old));try{localStorage.removeItem("triad-hero")}catch(e){}}
+   
    enter(await api("hero"));
   }catch(e){error(e.message)}
   gate.querySelectorAll("button").forEach(b=>b.disabled=false);
@@ -136,7 +136,7 @@ input{font:16px var(--body);padding:9px;border-radius:6px;border:1px solid var(-
  $("gate-form").addEventListener("submit",e=>{e.preventDefault();submit("login")});
  $("register").addEventListener("click",()=>submit("register"));
  $("logout").addEventListener("click",async()=>{await new Promise(r=>setTimeout(r,300));try{await api("logout","POST",{});localStorage.removeItem("triad-hero")}catch(e){}location.reload()});
- try{const h=JSON.parse(localStorage.getItem("triad-hero"));if(h&&h.name){$("keep-row").hidden=false;$("keep-name").textContent=String(h.name).slice(0,18)}}catch(e){}
+ try{const h=JSON.parse(localStorage.getItem("triad-hero"));if(h&&h.name){$("keep-name").textContent=String(h.name).slice(0,18)}}catch(e){}
  api("hero").then(enter,e=>{gate.hidden=false;$("game").hidden=true;if(e.status!==401)error(e.message)});
 })();
 </script>
@@ -224,7 +224,7 @@ const pct=v=>Math.round(v*100)+"%";
 let P=null,db=null,me=null,rivals=[],canCloud=false,saving=false,again=false;
 const KEY="triad-hero";
 const say=t=>$("status").textContent=t;
-async function save(){
+async function save(){return; // the server owns the hero
  try{localStorage.setItem(KEY,JSON.stringify(P))}catch(e){}
  if(!canCloud)return;
  if(saving){again=true;return}
@@ -834,7 +834,7 @@ function makeWorld(){
  const unlocked=e=>e.kind!=="mob"||P.level>=ZONES[e.zi].lv-1;
  const duel=()=>ents.find(e=>e.kind==="rival"&&e.on);
 
- function fillArena(){
+ function fillArena(){return; // duels are off while combat is server-run
   if(duel())return;
   for(let i=ents.length-1;i>=0;i--)if(ents[i].kind==="rival"){const e=ents[i];if(target===e)target=null;scene.remove(e.m);e.tag.el.remove();ents.splice(i,1)}
   const bots=allRivals().filter(r=>r.bot),list=rivals.slice(0,5);while(list.length<3)list.push(bots[list.length]);
@@ -842,7 +842,7 @@ function makeWorld(){
    const e=add("rival",m,ARENA.x+Math.cos(a)*2.4,ARENA.z+Math.sin(a)*2.4,{r,f,hp:f.max,range:r.cls==="melee"?2:4.5});m.rotation.y=Math.atan2(ARENA.x-e.home.x,ARENA.z-e.home.z)});
  }
  function calm(e){e.on=false;e.hp=e.f?e.f.max:0;e.cd=1;if(target===e)target=null}
- function engage(e){if(!e.on){e.on=true;e.cd=1}}
+ function engage(e){return;if(!e.on){e.on=true;e.cd=1}}
  function pop(at,text,hurt){if(hurt)$("cv").animate?.([{filter:"none"},{filter:"sepia(1) saturate(5) hue-rotate(-50deg)",offset:.25},{filter:"none"}],{duration:350,delay:300});const p=project(at,1.9),d=document.createElement("div");d.className="pop"+(hurt?" hurt":"");d.textContent=text;d.style.left=p.x-10+(Math.random()*30-15)+"px";d.style.top=p.y+"px";$("labels").appendChild(d);setTimeout(()=>d.remove(),900)}
  function project(v,h){const p=new T.Vector3(v.x,h,v.z).project(cam);return{x:(p.x+1)/2*ren.domElement.clientWidth,y:(1-p.y)/2*ren.domElement.clientHeight,behind:p.z>1}}
 
@@ -881,9 +881,39 @@ function makeWorld(){
  const num=(v,a,b)=>Math.max(a,Math.min(b,Number(v)||0));
  const send=(topic,data)=>room&&room.emit(topic,data).catch(e=>msg(e&&e.code==="not_permitted"?"Your access to this game is view only, so you can't chat or duel.":"That didn't send. Try again.",4));
  const toDuel=(to,type,extra)=>send("duel",{to,type,...extra});
+ async function act_(a,v,name){
+  try{const r=await fetch("act",{method:"POST",body:JSON.stringify({a,v,name})}),j=await r.json();
+   if(r.status===401)return location.reload();if(!r.ok)return msg(j.error||"That didn't work.");
+   if(j.msg)msg(j.msg);if(a!=="reset")take(j.hero)}catch(e){msg("Couldn't reach the server.")}
+ }
+ function take(h){
+  const look=p=>p&&p.body+" "+p.hair+JSON.stringify(p.eq),old=look(P);P=clean(h);if(!P)return;
+  if(!hero)return sync();if(old!==look(P))redress();shown="";drawPanel();
+ }
+ function world(d){
+  if(!P||!hero)return;
+  if(d.hero)take(d.hero);
+  const mobs=ents.filter(e=>e.kind==="mob");
+  d.mobs.forEach(([x,z,hp,dead,hits,swings,foe],i)=>{const e=mobs[i];if(!e)return;e.id=i;
+   if(e.hits!==undefined){
+    if(hits>e.hits){act(e.m,"hurt",.3);const lost=Math.round(e.hp-hp);if(lost>0)pop(e.m.position,lost)}
+    if(swings>e.swings)act(e.m,"attack");
+    if(dead&&!e.dead){act(e.m,"fall");if(target===e)target=null}
+    if(!dead&&e.dead){acts.delete(e.m);e.m.position.set(x,0,z)}
+   }
+   e.to={x,z};e.hp=hp;e.dead=dead;e.hits=hits;e.swings=swings;e.on=!!foe;e.mine=foe===d.you.peer;
+   const o=others.get(foe);e.face=e.mine?pos:o?o.m.position:null});
+  const y=d.you;
+  if(y.swing!==swings){swings=y.swing;act(hero,"attack")}
+  if(y.fallen&&!fallen){fallen=2;dest=target=null;act(hero,"fall")}
+  else if(!fallen&&y.hp<hp-.5){act(hero,"hurt",.3);pop(pos,"-"+Math.round(hp-y.hp),true)}
+  hp=y.hp;if(dist(pos,y)>4)pos=V(y.x,y.z);
+  y.msg&&msg(y.msg,4);
+ }
  function online(r){
   if(!r){$("online").textContent="Solo play";return}
   room=r;$("chatbtn").hidden=false;
+  r.on("world",m=>world(m.data));
   r.onPeers(()=>roster(),()=>{room=null;others.forEach(drop);$("online").textContent="Solo play";$("chatbtn").hidden=true;pvp&&endPvp(null,"Connection lost.")});
   r.on("chat",m=>{if(m.sameTab||!P)return;const o=others.get(m.peer),t=String(m.data&&m.data.text||"").slice(0,80);if(o&&t){o.say=t;o.sayFor=6;msg(o.p.name+": "+t,5)}});
   r.on("duel",m=>{const d=m.data;if(m.sameTab||!P||!d||d.to!==myPeer())return;duelMessage(m.peer,d)});
@@ -912,7 +942,7 @@ function makeWorld(){
    o.tag.bar.hidden=!(pvp&&pvp.peer===o.peer);if(!o.tag.bar.hidden)o.tag.fill.style.width=num(pvp.hp/pvp.max*100,0,100)+"%";
    o.tag.el.style.transform=`translate(${pt.x}px,${pt.y}px) translate(-50%,-100%)`});
   if((netWait-=dt)<=0){netWait=.1;const r3=v=>Math.round(v*100)/100;
-   room.presence({x:r3(pos.x),z:r3(pos.z),ry:r3(hero.rotation.y),hp:Math.ceil(hp),swing:swings,fishing:!!fishing,p:{name:P.name,cls:P.cls,level:P.level,body:P.body,hair:P.hair,rating:P.rating,stats:P.stats,gear:P.gear,eq:P.eq}}).catch(()=>{})}
+   room.presence({x:r3(pos.x),z:r3(pos.z),ry:r3(hero.rotation.y),target:target&&target.kind==="mob"&&!target.dead?target.id:-1,fishing:!!fishing}).catch(()=>{})}
   if(invite&&clock>invite.until){invite=null;panel==="player"&&openPanel("")}
   if(!pvp)return;
   const o=others.get(pvp.peer);if(!o)return;
@@ -969,7 +999,7 @@ function makeWorld(){
   if(panel==="chat"){el.innerHTML=top("Chat")+`<input id="say" maxlength="80" placeholder="Say something to everyone" aria-label="Chat message"><button class="go" data-a="say">Send</button>`;return}
   const o=others.get(picked_);if(!o){panel="";el.hidden=true;return}
   el.innerHTML=top(esc(o.p.name))+`<p class="mute">Level ${o.p.level} ${CLS[o.p.cls].n}, rating ${o.p.rating}</p>`+
-   (invite&&invite.peer===picked_?`<p>wants to duel you.</p><button class="go" data-a="accept">Accept duel</button><button data-a="decline">Decline</button>`:`<button class="go" data-a="challenge" ${pvp?"disabled":""}>Challenge to a duel</button>`);
+   (invite&&invite.peer===picked_?`<p>wants to duel you.</p><button class="go" data-a="accept">Accept duel</button><button data-a="decline">Decline</button>`:`<p class="mute">Duels are turned off for now.</p>`);
  }
  function playerAction(a){
   if(a==="say"){const t=$("say").value.trim().slice(0,80);if(t){send("chat",{text:t});msg("You: "+t,4)}return openPanel("")}
@@ -996,14 +1026,7 @@ function makeWorld(){
  function beginCast(spot){fishing={spot,t:0,bite:2.5+Math.random()*3.5,hp};equip(hero,true);line.visible=bobber.visible=true;
   $("hint").textContent="Fishing level "+P.flv+" · "+P.fxp+"/"+fneed(P.flv)+" XP"}
  function stopFishing(){if(!fishing)return;fishing=null;line.visible=bobber.visible=false;equip(hero,false);msg("You put your rod away.",2)}
- function landFish(){
-  // better fish unlock with level; higher levels miss less often
-  if(Math.random()>Math.min(.95,.65+P.flv*.01)){msg("It got away!",2);return}
-  const open=FISH.filter(f=>P.flv>=f[1]),[name,,xp,gold]=open[Math.floor(Math.pow(Math.random(),.7)*open.length)];
-  P.fish++;P.gold+=gold;P.fxp+=xp;let up=false;while(P.flv<50&&P.fxp>=fneed(P.flv)){P.fxp-=fneed(P.flv);P.flv++;up=true}
-  const next=FISH.find(f=>f[1]===P.flv);
-  msg("You caught a "+name+"! +"+xp+" fishing XP, +"+gold+" gold"+(up?". Fishing level "+P.flv+"!"+(next?" "+next[0]+" now bite.":""):""),3.5);pop(pos,name);save();
- }
+ function landFish(){} // the server decides catches
  function fishFrame(dt){
   if(!fishing)return;
   if(dest||target||fallen||pvp||joy.x||joy.z||Object.keys(keys).length||hp<fishing.hp-.5)return stopFishing();
@@ -1042,13 +1065,8 @@ function makeWorld(){
  }
  function gearAction(a,v){
   if(a==="pick"){const[from,k]=v.split(":"),key=from==="bag"?+k:k;chosen=(from==="eq"?P.eq[key]:P.bag[key])?{from,key}:null;return}
-  if(a==="unpick"){chosen=null;return}
-  if(!chosen)return;
-  if(a!=="sell"&&(pvp||duel())){chosen=null;return msg("You can't change gear during a duel.")}
-  if(a==="wear"){const it=P.bag[chosen.key];if(!it||(it.s==="weapon"&&it.c!==P.cls))return;const old=P.eq[it.s];P.eq[it.s]=it;old?P.bag.splice(chosen.key,1,old):P.bag.splice(chosen.key,1);msg("Equipped "+itemName(it)+".")}
-  if(a==="unequip"){const it=P.eq[chosen.key];if(!it)return;if(P.bag.length>=BAG)return msg("Your bag is full.");delete P.eq[chosen.key];P.bag.push(it)}
-  if(a==="sell"){const it=P.bag[chosen.key];if(!it)return;P.gold+=sellPrice(it);P.bag.splice(chosen.key,1)}
-  chosen=null;if(a!=="sell")redress();save();
+  if(a!=="unpick"&&chosen)act_(a,chosen.key);
+  chosen=null;
  }
  $("gearbtn").addEventListener("click",()=>{chosen=null;openPanel(panel==="gear"?"":"gear")});
  function openPanel(kind,who){panel=kind;if(who)picked_=who;armed=false;drawPanel()}
@@ -1071,16 +1089,14 @@ function makeWorld(){
   if(a==="fishstart")return startFishing();
   if(["pick","unpick","wear","unequip","sell"].includes(a)){gearAction(a,v);return drawPanel()}
   if(["say","challenge","accept","decline"].includes(a))return playerAction(a);
-  if(a==="body"||a==="hair"){P[a]=(P[a]+1)%(a==="body"?2:6);redress();save()}
-  if(a==="stat"&&P.points){P.points--;P.stats[v]++;save()}
-  if(a==="buy"){if(v==="potion"){if(P.gold<25)return;P.gold-=25;P.potions++}else{const c=GEAR[v].c*(P.gear[v]+1)**2;if(P.gold<c||P.gear[v]>=10)return;P.gold-=c;P.gear[v]++}save()}
-  if(a==="reset"){if(!armed){armed=true;return drawPanel()}try{localStorage.removeItem(KEY)}catch(e){}window.dropHero&&dropHero();P=null;openPanel("");return sync()}
+  if(a==="body"||a==="hair"||a==="stat"||a==="buy")return act_(a,v);
+  if(a==="reset"){if(!armed){armed=true;return drawPanel()}P=null;openPanel("");sync();return act_("reset")}
   drawPanel()});
 
  const autoText=()=>{$("auto").textContent="Auto retaliate: "+(auto?"on":"off");$("auto").setAttribute("aria-pressed",auto)};
  $("auto").addEventListener("click",()=>{auto=!auto;try{localStorage.setItem("triad-auto",auto?"on":"off")}catch(e){}autoText()});
  $("herobtn").addEventListener("click",()=>openPanel(panel==="hero"?"":"hero"));
- function drink(){if(!P||fallen||pvp||duel()||!P.potions||hp>=maxHp)return;P.potions--;hp=Math.min(maxHp,hp+Math.round(maxHp*.5));save()}
+ function drink(){act_("potion")}
  $("potion").addEventListener("click",drink);
 
  function sync(){
@@ -1090,7 +1106,7 @@ function makeWorld(){
   if(!hero){fishing=null;line.visible=bobber.visible=false;hero=heroFigure(P);scene.add(hero);pos=V(START.x,START.z);dest=target=null;fallen=0;acts.clear();hits.clear();panel="";drawPanel();ents.forEach(calm);
    maxHp=hp=me_().max;autoText();fillArena();$("hint").textContent="Your gear decides the fight";msg("Welcome to town. Swipe to look around, pinch to zoom. Follow the signs out of town to hunt, or head south to fish.",6)}
  }
- $("create").addEventListener("click",ev=>{const b=ev.target.closest("button[data-a]");if(!b)return;P=newHero($("nm").value.trim()||"Hero",b.dataset.v);save();sync()});
+ $("create").addEventListener("click",ev=>{const b=ev.target.closest("button[data-a]");if(!b)return;act_("create",b.dataset.v,$("nm").value.trim())});
 
  const ray=new T.Raycaster();
  let yaw=0,pitch=.66,zoom=10.5,spread=0,moved=0,multi=false;
@@ -1169,25 +1185,13 @@ function makeWorld(){
   cd-=dt;
   if(panel==="shop"&&dist(pos,shopNpc.home)>3.5)openPanel("");
   for(const e of ents){
-   e.walking=false;e.cd-=dt;
-   if(e.dead){e.dead-=dt;if(e.dead<=0){e.dead=0;acts.delete(e.m);e.m.position.copy(e.home);calm(e)}continue}
-   if(e.kind!=="mob"&&e.kind!=="rival")continue;
-   const d=dist(pos,e.m.position);
-   if(e.kind==="mob"&&e.aggro&&!e.on&&!fallen&&!pvp&&!duel()&&unlocked(e)&&d<3.6){engage(e);msg(e.f.name+" attacks you!")}
-   if(!e.on){if(e.kind==="mob"&&dist(e.m.position,e.home)>.1){e.m.rotation.y=step(e.m.position,e.home,3,dt);e.walking=true}else if(e.kind==="mob")e.m.rotation.y=0;continue}
-   if(dist(pos,e.home)>9){if(e.kind==="rival")endDuel(e,false);else calm(e);continue}
-   e.m.rotation.y=Math.atan2(pos.x-e.m.position.x,pos.z-e.m.position.z);
-   if(d>e.range){step(e.m.position,pos,2.6,dt);e.walking=true}
-   // auto retaliation: fight back unless the player is busy walking or has another target
-   if(auto&&!target&&!moving&&!fallen)target=e;
-   const mine=target===e;
-   if(!fallen&&mine&&cd<=0&&d<=reach()+.3)strike(e);
-   if(!fallen&&e.on&&!e.dead&&e.cd<=0&&d<=e.range+.3)strikeBack(e);
+   e.walking=false;if(e.kind!=="mob"||!e.to)continue;
+   if(dist(e.m.position,e.to)>.05){e.m.rotation.y=Math.atan2(e.to.x-e.m.position.x,e.to.z-e.m.position.z);const k=Math.min(1,dt*9);e.m.position.x+=(e.to.x-e.m.position.x)*k;e.m.position.z+=(e.to.z-e.m.position.z)*k;e.walking=true}
+   else if(e.on&&e.face)e.m.rotation.y=Math.atan2(e.face.x-e.m.position.x,e.face.z-e.m.position.z);
+   // fight back when a monster picks you
+   if(auto&&e.mine&&!e.dead&&!target&&!moving&&!fallen)target=e;
   }
   moving_=moving;
-  const fighting=ents.some(e=>e.on);
-  if(!fighting&&!fallen&&!pvp)hp=Math.min(maxHp,hp+maxHp*(dist(pos,{x:0,z:20})<2.5?.25:.03)*dt);
-  if(dist(pos,ARENA)<5.5&&!fighting&&clock-fetched>30){fetched=clock;loadRivals()}
   return walking;
  }
 

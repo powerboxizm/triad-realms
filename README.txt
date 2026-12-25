@@ -15,4 +15,5 @@ At home (Node 18 or newer): node server.js, then open http://localhost:3000
 
 Notes:
   - There is no password reset.
-  - Values are range-checked, but game logic runs in the browser, so cheating is still possible.
+  - The server runs monsters, combat, loot, shops and fishing. Duels are off for now.
+  - Run one Render instance only: the world lives in memory.

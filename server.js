@@ -35,27 +35,10 @@ async function db(...cmd){
   return"OK";
 }
 
-/* ---------- hero validation: every value is forced into the game's legal range ---------- */
-const CLASSES=["melee","archer","mage"],STATS=["str","dex","def","blk","int"],GEAR=["weapon","armor","shield"];
-const SLOTS=["helm","cape","amulet","gloves","chest","ring","weapon","belt","offhand","legs","boots"];
-const int=(v,lo,hi)=>Math.min(hi,Math.max(lo,Math.floor(Number(v)||0)));
-const item=i=>{
-  if(!i||!SLOTS.includes(i.s))return null;
-  const o={s:i.s,r:int(i.r,0,4),l:int(i.l,1,60)};
-  if(o.s==="weapon"){if(!CLASSES.includes(i.c))return null;o.c=i.c}
-  return o;
-};
-const RANGES={level:[1,60],xp:[0,1e7],gold:[0,1e7],points:[0,300],potions:[0,99],wins:[0,1e6],losses:[0,1e6],rating:[0,9999],body:[0,1],hair:[0,5],flv:[1,50],fxp:[0,1e7],fish:[0,1e7]};
-function cleanHero(p){
-  if(!p||!CLASSES.includes(p.cls))return null;
-  const o={name:String(p.name||"Hero").slice(0,18),cls:p.cls,stats:{},gear:{},eq:{}};
-  for(const[k,[lo,hi]] of Object.entries(RANGES))o[k]=int(p[k],lo,hi);
-  STATS.forEach(s=>o.stats[s]=int(p.stats?.[s],1,300));
-  GEAR.forEach(g=>o.gear[g]=int(p.gear?.[g],0,10));
-  SLOTS.forEach(s=>{const i=item(p.eq?.[s]);if(i&&i.s===s&&(s!=="weapon"||i.c===o.cls))o.eq[s]=i});
-  o.bag=(Array.isArray(p.bag)?p.bag:[]).slice(0,30).map(item).filter(Boolean);
-  return o;
-}
+/* ---------- game rules: read from index.html so client and server always agree ---------- */
+const html=page.toString(),cut_=(a,b)=>{const i=html.indexOf(a),j=html.indexOf(b,i);if(i<0||j<0)throw new Error("index.html is missing game rules");return html.slice(i,j)};
+const G=new Function(cut_("const STATS=","let P=null")+cut_("const need=","function allRivals").replace(/function reward[^\n]*/,"")+
+  ";return{STATS,CLS,ZONES,GEAR,SLOTS,BAG,clean,newHero,fighter,monster,hit,rollItem,itemName,sellPrice,need,fneed,FISH}")();
 
 /* ---------- saves are batched; one queue stops a delete and a save from crossing ---------- */
 const pending=new Map();
@@ -134,16 +117,6 @@ async function heroes(req,res,url){
     const h=pending.get(user)??await db("GET","hero:"+user);
     return reply(res,200,{username:user,hero:h?JSON.parse(h):null});
   }
-  if(url==="/hero"&&req.method==="PUT"){
-    const h=cleanHero(await readBody(req));
-    if(!h)return reply(res,400,{error:"Bad hero data."});
-    pending.set(user,JSON.stringify(h));return reply(res,200);
-  }
-  if(url==="/hero"&&req.method==="DELETE"){
-    pending.delete(user);
-    await inTurn(async()=>{await db("DEL","hero:"+user);await db("SREM","heroes",user)});
-    return reply(res,200);
-  }
   if(url==="/players"&&req.method==="GET"){
     const names=(await db("SRANDMEMBER","heroes",30))||[];
     const values=names.length?await db("MGET",...names.map(n=>"hero:"+n)):[];
@@ -152,42 +125,163 @@ async function heroes(req,res,url){
   reply(res,404);
 }
 
+/* ---------- heroes: only the server changes them ---------- */
+const cache=new Map();
+const heroOf=user=>{
+  if(!cache.has(user))cache.set(user,(async()=>{const h=pending.get(user)??await db("GET","hero:"+user);return{hero:h?G.clean(JSON.parse(h)):null}})().catch(e=>{cache.delete(user);throw e}));
+  return cache.get(user);
+};
+const players=new Map(); // token -> connected player
+const find=user=>[...players.values()].find(p=>p.user===user);
+function changed(user,h){pending.set(user,JSON.stringify(h));const p=find(user);if(p)p.dirty=true}
+
+function action(h,a,v){
+  if(a==="body")h.body=(h.body+1)%2;
+  else if(a==="hair")h.hair=(h.hair+1)%6;
+  else if(a==="stat"){if(h.points&&G.STATS.includes(v)){h.points--;h.stats[v]++}}
+  else if(a==="buy"&&v==="potion"){if(h.gold>=25&&h.potions<99){h.gold-=25;h.potions++}}
+  else if(a==="buy"&&Object.hasOwn(G.GEAR,v)){const c=G.GEAR[v].c*(h.gear[v]+1)**2;if(h.gold>=c&&h.gear[v]<10){h.gold-=c;h.gear[v]++}}
+  else if(a==="wear"){const i=h.bag[v];if(!i||(i.s==="weapon"&&i.c!==h.cls))return;const old=h.eq[i.s];h.eq[i.s]=i;old?h.bag.splice(v,1,old):h.bag.splice(v,1);return"Equipped "+G.itemName(i)+"."}
+  else if(a==="unequip"){const i=Object.hasOwn(h.eq,v)&&h.eq[v];if(!i)return;if(h.bag.length>=G.BAG)return"Your bag is full.";delete h.eq[v];h.bag.push(i)}
+  else if(a==="sell"){const i=h.bag[v];if(i){h.gold+=G.sellPrice(i);h.bag.splice(v,1)}}
+}
+
+async function act(req,res){
+  const user=await who(req);if(!user)return reply(res,401,{error:"Log in again."});
+  const{a,v,name}=await readBody(req),box=await heroOf(user),p=find(user);
+  let note;
+  if(a==="create"){
+    if(!box.hero&&Object.hasOwn(G.CLS,v)){box.hero=G.newHero(String(name||"Hero"),v);changed(user,box.hero);if(p)spawn(p)}
+  }else if(a==="reset"){
+    box.hero=null;pending.delete(user);
+    await inTurn(async()=>{await db("DEL","hero:"+user);await db("SREM","heroes",user)});
+    return reply(res,200);
+  }else if(!box.hero)return reply(res,400,{error:"Create a hero first."});
+  else if(a==="potion"){
+    const h=box.hero,max=G.fighter(h).max;
+    if(p&&!p.fallen&&h.potions&&p.hp<max){h.potions--;p.hp=Math.min(max,p.hp+Math.round(max*.5));changed(user,h)}
+  }else{note=action(box.hero,a,v);changed(user,box.hero)}
+  reply(res,200,{hero:box.hero,msg:note});
+}
+
+/* ---------- the shared world ---------- */
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
+const mobs=[];
+G.ZONES.forEach((z,zi)=>z.m.forEach((d,i)=>{
+  const f=G.monster(zi,i),area=zi>3,x=area?d[4]:z.m.length>1?(i-1)*3.4:0,pz=area?d[5]:-zi*11-(i===1||z.boss?2.8:.8);
+  mobs.push({f,zi,x,z:pz,home:{x,z:pz},hp:f.max,dead:0,cd:1,foe:null,by:new Set(),hits:0,swings:0,
+    aggro:area?f.name==="Marsh Spider"||d[0]==="Bandit Chief":i===1&&!z.boss,range:f.cls==="melee"||z.boss?2.2:4.5});
+}));
+const allowed=(h,m)=>h.level>=G.ZONES[m.zi].lv-1;
+function spawn(p){Object.assign(p,{x:0,z:12,target:-1,fishing:false,hp:p.box.hero?G.fighter(p.box.hero).max:1,dirty:true})}
+const calm=m=>{m.foe=null;m.hp=m.f.max;m.by.clear()};
+
+function kill(m){
+  const L=m.f.lv,boss=G.ZONES[m.zi].boss,xp=18+L*9+(boss?200:0),gold=8+L*4+(boss?150:0);
+  for(const p of m.by){
+    const h=p.box.hero;if(!h||!players.has(p.token)||dist(p,m)>15)continue;
+    h.xp+=xp;h.gold+=gold;let up=false;
+    while(h.level<60&&h.xp>=G.need(h.level)){h.xp-=G.need(h.level);h.level++;h.points+=3;up=true}
+    let loot="";
+    if(boss||Math.random()<.45){const i=G.rollItem(h.cls,L,boss);
+      if(h.bag.length<G.BAG){h.bag.push(i);loot=" Dropped: "+G.itemName(i)+"!"}else{h.gold+=G.sellPrice(i);loot=" Bag full, loot sold."}}
+    p.note="+"+xp+" XP, +"+gold+" gold."+loot+(up?" Level up!":"");changed(p.user,h);
+  }
+  calm(m);m.dead=8;m.x=m.home.x;m.z=m.home.z;
+}
+
+function tick(dt){
+  const live=[...players.values()].filter(p=>p.box.hero);
+  for(const p of live){
+    const h=p.box.hero,f=G.fighter(h);
+    p.cd-=dt;p.hp=Math.min(p.hp,f.max);
+    if(p.fallen){p.fallen=Math.max(0,p.fallen-dt);if(!p.fallen)spawn(p);continue}
+    const m=mobs[p.target];
+    if(m&&!m.dead&&allowed(h,m)&&dist(p,m)<=(h.cls==="melee"?2:5)+.6){
+      if(!m.foe){m.foe=p;m.cd=1}
+      if(p.cd<=0){const r=G.hit(f,m.f);p.cd=f.every;p.swing++;m.hits++;m.hp-=r.dmg;m.by.add(p);if(m.hp<=0)kill(m)}
+    }
+    if(!mobs.some(m=>m.foe===p))p.hp=Math.min(f.max,p.hp+f.max*(dist(p,{x:0,z:20})<2.5?.25:.03)*dt);
+    if(p.fishing&&dist(p,{x:0,z:36})<8){
+      if((p.fishTime-=dt)<=0){
+        p.fishTime=4+Math.random()*3.5;
+        const open=G.FISH.filter(x=>h.flv>=x[1]),[name,,xp,gold]=open[Math.floor(Math.random()**.7*open.length)];
+        if(Math.random()>Math.min(.95,.65+h.flv*.01))p.note="It got away!";
+        else{h.fish++;h.gold+=gold;h.fxp+=xp;while(h.flv<50&&h.fxp>=G.fneed(h.flv)){h.fxp-=G.fneed(h.flv);h.flv++}p.note="You caught a "+name+"! +"+gold+" gold";changed(p.user,h)}
+      }
+    }else p.fishTime=5;
+  }
+  for(const m of mobs){
+    if(m.dead){m.dead=Math.max(0,m.dead-dt);continue}
+    m.cd-=dt;
+    if(!m.foe&&m.aggro){const p=live.find(p=>!p.fallen&&allowed(p.box.hero,m)&&dist(p,m)<3.6);if(p){m.foe=p;m.cd=1}}
+    let p=m.foe;
+    if(p&&(!players.has(p.token)||!p.box.hero||p.fallen||dist(p,m.home)>9)){
+      p=m.foe=[...m.by].find(q=>players.has(q.token)&&q.box.hero&&!q.fallen&&dist(q,m.home)<=9)||null;
+      if(!p)calm(m);
+    }
+    const to=p||m.home,d=dist(m,to),gap=p?m.range:.1;
+    if(d>gap){const s=Math.min(d,(p?2.6:3)*dt);m.x+=(to.x-m.x)/d*s;m.z+=(to.z-m.z)/d*s}
+    if(p&&dist(p,m)<=m.range+.3&&m.cd<=0){
+      const h=p.box.hero;m.cd=m.f.every;m.swings++;p.hp-=G.hit(m.f,G.fighter(h)).dmg;
+      if(p.hp<=0){const lost=Math.floor(h.gold*.1);h.gold-=lost;p.hp=0;p.fallen=2;p.target=-1;p.note="You fell and dropped "+lost+" gold.";changed(p.user,h)}
+    }
+  }
+}
+
 /* ---------- live play ---------- */
-const players=new Map(); // token -> {user, peer, res, presence, sent, chats}
-let dirty=false;
 const write=(p,text)=>{if(p.res.writableLength<1e6)p.res.write(text)}; // skip stalled connections
 const event=o=>"data: "+JSON.stringify(o)+"\n\n";
 const all=o=>{const text=event(o);players.forEach(p=>write(p,text))};
+const r2=v=>Math.round(v*100)/100;
+let last=Date.now();
 setInterval(()=>{
-  if(!dirty)return;dirty=false;
-  all({type:"state",peers:[...players.values()].map(p=>({peer:p.peer,presence:p.presence}))});
+  const now=Date.now(),dt=Math.min(.5,(now-last)/1000);last=now;
+  if(!players.size)return;
+  tick(dt);
+  const list=mobs.map(m=>[r2(m.x),r2(m.z),m.hp,r2(m.dead),m.hits,m.swings,m.foe?m.foe.peer:0]);
+  const peers=[...players.values()].map(p=>{
+    const h=p.box.hero;
+    return{peer:p.peer,presence:h?{x:r2(p.x),z:r2(p.z),ry:p.ry,hp:Math.ceil(p.hp),swing:p.swing,fishing:p.fishing,p:{...h,bag:[]}}:{}};
+  });
+  for(const p of players.values()){
+    write(p,event({type:"state",peers}));
+    write(p,event({type:"msg",topic:"world",data:{mobs:list,hero:p.dirty?p.box.hero:undefined,
+      you:{peer:p.peer,x:r2(p.x),z:r2(p.z),hp:p.hp,swing:p.swing,fallen:p.fallen>0,msg:p.note}}}));
+    p.dirty=false;p.note=undefined;
+  }
 },150);
 setInterval(()=>players.forEach(p=>{p.sent=p.chats=0;write(p,": ping\n\n")}),10000);
 
 const num=(v,lo,hi)=>Math.min(hi,Math.max(lo,Number(v)||0));
-function cleanPresence(d){
-  const hero=cleanHero(d?.p);if(!hero)return{};
-  delete hero.bag;
-  return{x:num(d.x,-35,35),z:num(d.z,-61,44),ry:num(d.ry,-7,7),hp:int(d.hp,0,1e6),swing:int(d.swing,0,1e9),fishing:!!d.fishing,p:hero};
+function input(p,d){
+  if(!p.box.hero||p.fallen)return;
+  // movement is capped at walking speed, so nobody can teleport
+  const now=Date.now(),max=6*Math.min(1,(now-p.moved)/1000)+.6;p.moved=now;
+  const x=num(d.x,-35,35),z=num(d.z,-61,44),far=Math.hypot(x-p.x,z-p.z),k=Math.min(1,max/(far||1));
+  p.x+=(x-p.x)*k;p.z+=(z-p.z)*k;p.ry=num(d.ry,-7,7);
+  p.target=Number.isInteger(d.target)?d.target:-1;p.fishing=!!d.fishing;
 }
 
 async function events(req,res){
   const user=await who(req);if(!user)return reply(res,401);
+  const box=await heroOf(user);
+  if(find(user))return reply(res,409,{error:"Already playing in another window."});
   if(players.size>=MAX_PLAYERS)return reply(res,503,{error:"The realm is full."});
   res.writeHead(200,{"content-type":"text/event-stream","cache-control":"no-cache","x-accel-buffering":"no"});
-  const token=crypto.randomUUID(),p={user,peer:crypto.randomBytes(8).toString("hex"),res,presence:{},sent:0,chats:0};
-  players.set(token,p);write(p,event({type:"welcome",peer:p.peer,token}));dirty=true;
-  req.on("close",()=>{players.delete(token);dirty=true});
+  const p={user,box,token:crypto.randomUUID(),peer:crypto.randomBytes(8).toString("hex"),res,sent:0,chats:0,cd:1,swing:0,fallen:0,ry:0,moved:Date.now()};
+  spawn(p);players.set(p.token,p);write(p,event({type:"welcome",peer:p.peer,token:p.token}));
+  req.on("close",()=>players.delete(p.token));
 }
 
 async function send(req,res){
   const m=await readBody(req),p=players.get(m.token);
   if(!p||p.user!==await who(req)||++p.sent>300)return reply(res,403);
-  if(m.presence){p.presence=cleanPresence(m.presence);dirty=true}
+  if(m.presence)input(p,m.presence);
   else if(m.topic==="chat"){
     if(++p.chats>8)return reply(res,429);
     all({type:"msg",topic:"chat",peer:p.peer,data:{text:String(m.data?.text||"").slice(0,80)}});
-  }else if(m.topic==="duel")all({type:"msg",topic:"duel",peer:p.peer,data:m.data});
+  }
   res.writeHead(204);res.end();
 }
 
@@ -207,6 +301,7 @@ async function handle(req,res){
   if(url==="/hero"||url==="/players")return heroes(req,res,url);
   if(method==="GET"&&url==="/events")return events(req,res);
   if(method==="POST"&&url==="/send")return send(req,res);
+  if(method==="POST"&&url==="/act")return act(req,res);
   reply(res,404);
 }
 http.createServer((req,res)=>handle(req,res).catch(e=>{
