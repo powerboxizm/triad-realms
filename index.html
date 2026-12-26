@@ -77,7 +77,7 @@ input{font:16px var(--body);padding:9px;border-radius:6px;border:1px solid var(-
   <div id="stick" role="application" aria-label="Movement joystick"><div id="knob"></div></div>
   <div id="msg" class="chip" role="status"></div>
   <div class="hud" id="moves"></div>
-  <div class="row"><button id="potion"></button><span class="chip" id="hint"></span></div>
+  <div class="row"><button id="potion"></button><button id="mount">Mount</button><span class="chip" id="hint"></span></div>
  </div>
  <div id="panel" class="card" hidden></div>
 </div>
@@ -950,7 +950,7 @@ function makeWorld(){
   if(y.swing!==swings){swings=y.swing;act(hero,"attack")}
   if(y.fallen&&!fallen){fallen=2;dest=target=null;act(hero,"fall")}
   else if(!fallen&&y.hp<hp-.5){act(hero,"hurt",.3);pop(pos,"-"+Math.round(hp-y.hp),true)}
-  hp=y.hp;if(dist(pos,y)>4)pos=V(y.x,y.z);
+  hp=y.hp;if(dist(pos,y)>(mounted?8:4))pos=V(y.x,y.z);
   y.msg&&msg(y.msg,4);
  }
  function online(r){
@@ -968,7 +968,7 @@ function makeWorld(){
    let o=others.get(q.peer);const look=h.cls+h.body+h.hair+JSON.stringify(h.eq);
    if(o&&o.look!==look){drop(o);o=null}
    if(!o){const m=heroFigure(h);o={peer:q.peer,m,look,tag:tag(),swing:d.swing,say:"",sayFor:0,to:V(num(d.x,-35,35),num(d.z,-61,44))};o.tag.el.className="tag rival";m.position.copy(o.to);scene.add(m);others.set(q.peer,o)}
-   o.p=h;o.hp=d.hp;o.fishing=!!d.fishing;o.to=V(num(d.x,-35,35),num(d.z,-61,44));o.ry=num(d.ry,-7,7);
+   o.p=h;o.hp=d.hp;o.fishing=!!d.fishing;o.mounted=!!d.mounted;o.to=V(num(d.x,-35,35),num(d.z,-61,44));o.ry=num(d.ry,-7,7);
    if(o.swing!==d.swing){o.swing=d.swing;act(o.m,"attack")}
   }
   others.forEach(o=>seen.has(o.peer)||drop(o));
@@ -978,14 +978,14 @@ function makeWorld(){
  function netFrame(dt){
   if(!room)return;
   others.forEach(o=>{const walking=dist(o.m.position,o.to)>.08;if(walking){o.m.position.x+=(o.to.x-o.m.position.x)*Math.min(1,dt*9);o.m.position.z+=(o.to.z-o.m.position.z)*Math.min(1,dt*9)}
-   o.m.rotation.y=o.ry||0;pose(o.m,walking);if(o.fishing||o.m.userData.rod){equip(o.m,o.fishing);o.fishing&&hold(o.m,0)}
+   o.m.rotation.y=o.ry||0;o.m.position.y=0;pose(o.m,walking&&!o.mounted);ride(o.m,o.mounted,dt);if(o.fishing||o.m.userData.rod){equip(o.m,o.fishing);o.fishing&&hold(o.m,0)}
    if(o.sayFor>0&&(o.sayFor-=dt)<=0)o.say="";
    const pt=project(o.m.position,2.5);o.tag.el.hidden=pt.behind||dist(pos,o.m.position)>22;
    const text=(o.say?"“"+o.say+"”\n":"")+o.p.name+" · "+o.p.level;if(o.tag.text!==text)o.tag.name.textContent=o.tag.text=text;
-   o.tag.bar.hidden=!(pvp&&pvp.peer===o.peer);if(!o.tag.bar.hidden)o.tag.fill.style.width=num(pvp.hp/pvp.max*100,0,100)+"%";
+   o.tag.bar.hidden=!(o.was<fighter(o.p).max);
    o.tag.el.style.transform=`translate(${pt.x}px,${pt.y}px) translate(-50%,-100%)`});
   if((netWait-=dt)<=0){netWait=.1;const r3=v=>Math.round(v*100)/100;
-   room.presence({x:r3(pos.x),z:r3(pos.z),ry:r3(hero.rotation.y),target:target&&target.kind==="mob"&&!target.dead?target.id:-1,fishing:!!fishing}).catch(()=>{})}
+   room.presence({x:r3(pos.x),z:r3(pos.z),ry:r3(hero.rotation.y),target:target&&target.kind==="mob"&&!target.dead?target.id:-1,fishing:!!fishing,mounted}).catch(()=>{})}
   if(invite&&clock>invite.until){invite=null;panel==="player"&&openPanel("")}
   if(!pvp)return;
   const o=others.get(pvp.peer);if(!o)return;
@@ -1198,6 +1198,35 @@ function makeWorld(){
  addEventListener("blur",release);
  const step=(from,to,speed,dt)=>{const dx=to.x-from.x,dz=to.z-from.z,d=Math.hypot(dx,dz)||1,n=Math.min(d,speed*dt);from.x+=dx/d*n;from.z+=dz/d*n;return Math.atan2(dx,dz)};
  let moving_=false,place="";
+ // the mount
+ let mounted=false;const horses=new Map();
+ const setMount=on=>{mounted=on;$("mount").textContent=on?"Dismount":"Mount"};
+ $("mount").addEventListener("click",()=>{if(!P||fallen||pvp)return;if(!mounted){target=null;fishing&&stopFishing()}setMount(!mounted)});
+ function horse(){
+  const g=new T.Group(),body=group(0,0,0,g),c=0x7a4a2a,dark=0x2a1a12;
+  mesh(ball(.45),c,0,.92,0,body).scale.set(.8,.85,1.55);
+  mesh(cyl(.14,.22,.75,8),c,0,1.27,.66,body).rotation.x=.6;
+  mesh(ball(.2),c,0,1.6,.92,body).scale.set(.85,.9,1.4);
+  [-.09,.09].forEach(x=>mesh(cone(.05,.16,6),c,x,1.82,.86,body));
+  mesh(cyl(.05,.09,.7,6),dark,0,1.38,.52,body).rotation.x=.6;
+  mesh(cyl(.09,.02,.7,6),dark,0,.82,-.78,body).rotation.x=.45;
+  mesh(ball(.3),0x8f2f28,0,1.22,-.05,body).scale.set(1.15,.4,1.2);
+  const legs=[[-.22,.45],[.22,.45],[-.22,-.45],[.22,-.45]].map(([x,z])=>{const j=group(x,.8,z,body);mesh(cyl(.09,.06,.75,7),c,0,-.37,0,j);mesh(cyl(.08,.09,.12,7),dark,0,-.75,0,j);return j});
+  g.userData={body,legs,step:0,gait:0};g.traverse(n=>{if(n.isMesh)n.castShadow=true});scene.add(g);return g;
+ }
+ function ride(m,on,dt){
+  let h=horses.get(m);if(!on){if(h)h.visible=false;return}
+  if(!h){h=horse();horses.set(m,h)}
+  const u=h.userData,moved=h.visible&&Math.hypot(m.position.x-h.position.x,m.position.z-h.position.z)>.01;
+  h.visible=true;h.position.set(m.position.x,0,m.position.z);h.rotation.y=m.rotation.y;
+  u.gait+=((moved?1:0)-u.gait)*Math.min(1,dt*8);u.step+=dt*13*u.gait;
+  u.legs.forEach((l,i)=>l.rotation.x=Math.sin(u.step+[0,Math.PI,Math.PI*1.3,.3*Math.PI][i])*.7*u.gait);
+  const bounce=Math.abs(Math.sin(u.step))*.1*u.gait;u.body.position.y=bounce;
+  // sit the rider in the saddle
+  m.position.y=.55+bounce;const r=m.userData;
+  if(r.legL){r.legL.rotation.set(-1.35,0,-.35);r.legR.rotation.set(-1.35,0,.35);r.kneeL.rotation.x=r.kneeR.rotation.x=1.35;r.body.position.y=0}
+ }
+
  function update(dt){
   let walking=false,moving=false;const wasX=pos.x,wasZ=pos.z;
   maxHp=me_().max;hp=Math.min(hp,maxHp);
@@ -1205,13 +1234,13 @@ function makeWorld(){
   else{
    let dx=joy.x,dz=joy.z;for(const k in keys){dx+=DIR[k][0];dz+=DIR[k][1]}
    {const c_=Math.cos(yaw),s_=Math.sin(yaw);[dx,dz]=[dx*c_+dz*s_,-dx*s_+dz*c_]}
-   if(dx||dz){dest=target=null;hero.rotation.y=step(pos,V(pos.x+dx*9,pos.z+dz*9),4.5*Math.min(1,Math.hypot(dx,dz)),dt);walking=moving=true}
-   else if(dest){moving=true;if(dist(pos,dest)<.1)dest=null;else{hero.rotation.y=step(pos,dest,4.5,dt);walking=true}}
+   if(dx||dz){dest=target=null;hero.rotation.y=step(pos,V(pos.x+dx*9,pos.z+dz*9),(mounted?9:4.5)*Math.min(1,Math.hypot(dx,dz)),dt);walking=moving=true}
+   else if(dest){moving=true;if(dist(pos,dest)<.1)dest=null;else{hero.rotation.y=step(pos,dest,mounted?9:4.5,dt);walking=true}}
    else if(target&&target.kind==="fish"){const e=target;moving=true;
-    if(dist(pos,e.shore)>.15){hero.rotation.y=step(pos,e.shore,4.5,dt);walking=true}else{target=null;beginCast(e)}}
+    if(dist(pos,e.shore)>.15){hero.rotation.y=step(pos,e.shore,mounted?9:4.5,dt);walking=true}else{target=null;beginCast(e)}}
    else if(target){const e=target,near=e.kind==="mob"||e.kind==="rival"?reach():2.2;
     hero.rotation.y=Math.atan2(e.m.position.x-pos.x,e.m.position.z-pos.z);
-    if(dist(pos,e.m.position)>near){step(pos,e.m.position,4.5,dt);walking=true}
+    if(dist(pos,e.m.position)>near){step(pos,e.m.position,mounted?9:4.5,dt);walking=true}
     else if(e.kind==="shop"){shopNpc=e;openPanel("shop");target=null}
     else if(e.kind==="well"){msg("The well restores you while you stand near it.");target=null}
     else if(e.kind==="rival"&&!e.on&&!e.dead){ents.forEach(o=>o.kind==="mob"&&calm(o));engage(e);hp=maxHp;cd=me_().every;e.cd=e.f.every;msg("Duel with "+e.r.name+"!")}
@@ -1234,6 +1263,7 @@ function makeWorld(){
    // fight back when a monster picks you
    if(auto&&e.mine&&!e.dead&&!target&&!moving&&!fallen)target=e;
   }
+  if(mounted&&(fallen||fishing||pvp||(target&&target.kind==="mob"&&!target.dead&&dist(pos,target.m.position)<(P.cls==="melee"?2.6:5.6))))setMount(false);
   moving_=moving;
   return walking;
  }
@@ -1279,7 +1309,8 @@ function makeWorld(){
   clock+=dt;acts.forEach(a=>a.t+=dt);hits.forEach(h=>h.t+=dt);
   if(msgT>0&&(msgT-=dt)<=0)$("msg").textContent="";
   const walking=update(dt);if(!hero)return;
-  hero.position.copy(pos);pose(hero,walking);
+  hero.position.copy(pos);pose(hero,walking&&!mounted);ride(hero,mounted,dt);
+  horses.forEach((h,m)=>{if(!m.parent){scene.remove(h);horses.delete(m)}});
   for(const e of ents)if(e.kind!=="well"&&e.kind!=="fish")pose(e.m,e.walking);
   fishFrame(dt);
   folk.forEach(m=>pose(m,false));

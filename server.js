@@ -173,7 +173,7 @@ G.ZONES.forEach((z,zi)=>z.m.forEach((d,i)=>{
     aggro:area?f.name==="Marsh Spider"||d[0]==="Bandit Chief":i===1&&!z.boss,range:f.cls==="melee"||z.boss?2.2:4.5});
 }));
 const allowed=(h,m)=>h.level>=G.ZONES[m.zi].lv-1;
-function spawn(p){Object.assign(p,{x:0,z:12,target:-1,fishing:false,hp:p.box.hero?G.fighter(p.box.hero).max:1,dirty:true})}
+function spawn(p){Object.assign(p,{x:0,z:12,target:-1,fishing:false,mounted:false,hp:p.box.hero?G.fighter(p.box.hero).max:1,dirty:true})}
 const calm=m=>{m.foe=null;m.hp=m.f.max;m.by.clear()};
 
 function kill(m){
@@ -197,7 +197,7 @@ function tick(dt){
     p.cd-=dt;p.hp=Math.min(p.hp,f.max);
     if(p.fallen){p.fallen=Math.max(0,p.fallen-dt);if(!p.fallen)spawn(p);continue}
     const m=mobs[p.target];
-    if(m&&!m.dead&&allowed(h,m)&&dist(p,m)<=(h.cls==="melee"?2:5)+.6){
+    if(m&&!p.mounted&&!m.dead&&allowed(h,m)&&dist(p,m)<=(h.cls==="melee"?2:5)+.6){
       if(!m.foe){m.foe=p;m.cd=1}
       if(p.cd<=0){const r=G.hit(f,m.f);p.cd=f.every;p.swing++;m.hits++;m.hp-=r.dmg;m.by.add(p);if(m.hp<=0)kill(m)}
     }
@@ -242,7 +242,7 @@ setInterval(()=>{
   const list=mobs.map(m=>[r2(m.x),r2(m.z),m.hp,r2(m.dead),m.hits,m.swings,m.foe?m.foe.peer:0]);
   const peers=[...players.values()].map(p=>{
     const h=p.box.hero;
-    return{peer:p.peer,presence:h?{x:r2(p.x),z:r2(p.z),ry:p.ry,hp:Math.ceil(p.hp),swing:p.swing,fishing:p.fishing,target:p.target,p:{...h,bag:[]}}:{}};
+    return{peer:p.peer,presence:h?{x:r2(p.x),z:r2(p.z),ry:p.ry,hp:Math.ceil(p.hp),swing:p.swing,fishing:p.fishing,mounted:p.mounted,target:p.target,p:{...h,bag:[]}}:{}};
   });
   for(const p of players.values()){
     write(p,event({type:"state",peers}));
@@ -257,10 +257,10 @@ const num=(v,lo,hi)=>Math.min(hi,Math.max(lo,Number(v)||0));
 function input(p,d){
   if(!p.box.hero||p.fallen)return;
   // movement is capped at walking speed, so nobody can teleport
-  const now=Date.now();p.budget=Math.min(8,p.budget+6*(now-p.moved)/1000);p.moved=now;
+  const now=Date.now();const fast=!!d.mounted;p.budget=Math.min(fast?16:8,p.budget+(fast?12:6)*(now-p.moved)/1000);p.moved=now;
   const x=num(d.x,-35,35),z=num(d.z,-61,44),far=Math.hypot(x-p.x,z-p.z),k=Math.min(1,p.budget/(far||1));p.budget-=far*k;
   p.x+=(x-p.x)*k;p.z+=(z-p.z)*k;p.ry=num(d.ry,-7,7);
-  p.target=Number.isInteger(d.target)?d.target:-1;p.fishing=!!d.fishing;
+  p.target=Number.isInteger(d.target)?d.target:-1;p.fishing=!!d.fishing;p.mounted=!!d.mounted;
 }
 
 async function events(req,res){
