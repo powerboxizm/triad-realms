@@ -242,7 +242,7 @@ setInterval(()=>{
   const list=mobs.map(m=>[r2(m.x),r2(m.z),m.hp,r2(m.dead),m.hits,m.swings,m.foe?m.foe.peer:0]);
   const peers=[...players.values()].map(p=>{
     const h=p.box.hero;
-    return{peer:p.peer,presence:h?{x:r2(p.x),z:r2(p.z),ry:p.ry,hp:Math.ceil(p.hp),swing:p.swing,fishing:p.fishing,p:{...h,bag:[]}}:{}};
+    return{peer:p.peer,presence:h?{x:r2(p.x),z:r2(p.z),ry:p.ry,hp:Math.ceil(p.hp),swing:p.swing,fishing:p.fishing,target:p.target,p:{...h,bag:[]}}:{}};
   });
   for(const p of players.values()){
     write(p,event({type:"state",peers}));
@@ -257,8 +257,8 @@ const num=(v,lo,hi)=>Math.min(hi,Math.max(lo,Number(v)||0));
 function input(p,d){
   if(!p.box.hero||p.fallen)return;
   // movement is capped at walking speed, so nobody can teleport
-  const now=Date.now(),max=6*Math.min(1,(now-p.moved)/1000)+.6;p.moved=now;
-  const x=num(d.x,-35,35),z=num(d.z,-61,44),far=Math.hypot(x-p.x,z-p.z),k=Math.min(1,max/(far||1));
+  const now=Date.now();p.budget=Math.min(8,p.budget+6*(now-p.moved)/1000);p.moved=now;
+  const x=num(d.x,-35,35),z=num(d.z,-61,44),far=Math.hypot(x-p.x,z-p.z),k=Math.min(1,p.budget/(far||1));p.budget-=far*k;
   p.x+=(x-p.x)*k;p.z+=(z-p.z)*k;p.ry=num(d.ry,-7,7);
   p.target=Number.isInteger(d.target)?d.target:-1;p.fishing=!!d.fishing;
 }
@@ -269,14 +269,14 @@ async function events(req,res){
   if(find(user))return reply(res,409,{error:"Already playing in another window."});
   if(players.size>=MAX_PLAYERS)return reply(res,503,{error:"The realm is full."});
   res.writeHead(200,{"content-type":"text/event-stream","cache-control":"no-cache","x-accel-buffering":"no"});
-  const p={user,box,token:crypto.randomUUID(),peer:crypto.randomBytes(8).toString("hex"),res,sent:0,chats:0,cd:1,swing:0,fallen:0,ry:0,moved:Date.now()};
+  const p={user,box,token:crypto.randomUUID(),peer:crypto.randomBytes(8).toString("hex"),res,sent:0,chats:0,cd:1,swing:0,fallen:0,ry:0,moved:Date.now(),budget:8};
   spawn(p);players.set(p.token,p);write(p,event({type:"welcome",peer:p.peer,token:p.token}));
   req.on("close",()=>players.delete(p.token));
 }
 
 async function send(req,res){
   const m=await readBody(req),p=players.get(m.token);
-  if(!p||p.user!==await who(req)||++p.sent>300)return reply(res,403);
+  if(!p||p.user!==await who(req)||++p.sent>400)return reply(res,403);
   if(m.presence)input(p,m.presence);
   else if(m.topic==="chat"){
     if(++p.chats>8)return reply(res,429);

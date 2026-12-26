@@ -100,7 +100,7 @@ input{font:16px var(--body);padding:9px;border-radius:6px;border:1px solid var(-
  const peerFns=[],topics={};
  const post=o=>api("send","POST",{token,...o});
  const room={peers:()=>list,onPeers:f=>{peerFns.push(f)},on:(t,f)=>{topics[t]=f},emit:(topic,data)=>post({topic,data}),
-  presence:o=>{const j=JSON.stringify(o);if(!token||busy||j===last)return Promise.resolve();busy=true;
+  presence:o=>{const j=JSON.stringify(o);if(!token||busy)return Promise.resolve();busy=true;
    return post({presence:o}).then(()=>{last=j}).finally(()=>{busy=false})}};
  function connect(){
   const src=new EventSource("events");
@@ -903,6 +903,15 @@ function makeWorld(){
    }
    e.to={x,z};e.hp=hp;e.dead=dead;e.hits=hits;e.swings=swings;e.on=!!foe;e.mine=foe===d.you.peer;
    const o=others.get(foe);e.face=e.mine?pos:o?o.m.position:null});
+  for(const q of room?room.peers():[]){
+   const o=others.get(q.peer),s=q.presence;if(!o||!s||!s.p)continue;
+   const n=s.hp,max=fighter(o.p).max;o.aim=s.target;
+   if(o.was!==undefined){
+    if(n<=0&&o.was>0)act(o.m,"fall");else if(n>0&&o.was<=0)acts.delete(o.m);
+    if(n<o.was-.5){if(n>0)act(o.m,"hurt",.3);pop(o.m.position,"-"+Math.round(o.was-n))}
+   }
+   o.was=n;o.tag.bar.hidden=n>=max;o.tag.fill.style.width=Math.max(0,n/max*100)+"%";
+  }
   const y=d.you;
   if(y.swing!==swings){swings=y.swing;act(hero,"attack")}
   if(y.fallen&&!fallen){fallen=2;dest=target=null;act(hero,"fall")}
@@ -1243,7 +1252,8 @@ function makeWorld(){
   for(const e of ents)e.m.visible=!(e.dead&&e.dead<6&&e.kind==="mob")&&!(e.m.userData.wings&&dist(pos,e.m.position)>40);
   shot.visible=false;
   for(const[m,a] of acts){const c=m.userData.cls;if(a.type!=="attack"||a.t<(c==="archer"?.2:.1)||a.t>.45||!c||c==="melee")continue;
-   const rival=pvp&&others.get(pvp.peer),to=m===hero?(rival?rival.m:target&&target.m):(ents.some(e=>e.m===m)||(rival&&rival.m===m))?hero:null;if(!to)continue;shot.visible=true;shot.position.lerpVectors(m.position,to.position,Math.max(0,(a.t-(c==="archer"?.2:.1))/(c==="archer"?.25:.35)));shot.position.y=1.15;shot.material.color.set(c==="mage"?0x9fd8ff:0xffe08a)}
+   const mob=ents.find(e=>e.kind==="mob"&&e.m===m),other=[...others.values()].find(o=>o.m===m),mobs=ents.filter(e=>e.kind==="mob");
+    const to=m===hero?target&&target.m:mob?mob.face&&{position:mob.face}:other?mobs[other.aim]&&mobs[other.aim].m:null;if(!to)continue;shot.visible=true;shot.position.lerpVectors(m.position,to.position,Math.max(0,(a.t-(c==="archer"?.2:.1))/(c==="archer"?.25:.35)));shot.position.y=1.15;shot.material.color.set(c==="mage"?0x9fd8ff:0xffe08a)}
   const w=ren.domElement.clientWidth,h=ren.domElement.clientHeight;
   selfRing.position.set(pos.x,.05,pos.z);selfRing.rotation.y+=dt;foeRing.visible=!!(target&&!target.dead&&target.kind!=="shop"&&target.kind!=="well"&&target.kind!=="fish");if(foeRing.visible)foeRing.position.set(target.m.position.x,.05,target.m.position.z);
   {const flat_=Math.cos(pitch)*zoom;cam.position.set(pos.x+Math.sin(yaw)*flat_,1.2+Math.sin(pitch)*zoom,pos.z+Math.cos(yaw)*flat_);cam.lookAt(pos.x,1.2,pos.z);}cam.updateMatrixWorld();
