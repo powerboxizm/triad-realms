@@ -643,6 +643,100 @@ function makeWorld(){
     jewel(k,.042,.07,0,0,w);[-1,1].forEach(q=>emblem(k,w,.08,0,q*.13,0,H,0,.7))}}
   m.traverse(n=>{if(n.isMesh)n.castShadow=!n.noShadow});return m;
  }
+ // the humanoid monsters: the girl model wearing their own armour, each type with its own hair
+ const MOB_HAIR={"Mud Golem":["buns",0x7a4a24],"Bog Witch":["long",0x3fa83a],"Road Bandit":["ponytail",0xe0b040],
+  "Cinder Wolf":["spiky",0xd8501c],"Pale Hunter":["braid",0xe8e8f0],"Ember Shade":["twintails",0xc01830],
+  "Drowned Knight":["bob",0x2a9a9a],"Tide Caller":["sidetail",0x2a62d8],"Harpoon Ghoul":["twinbraids",0x8fd8a8],
+  "Scarecrow":["pigtailbuns",0xf4dc70],"Swamp Lurker":["topknot",0x2f5030],"Cutthroat":["sidebun",0x24202c],
+  "Camp Archer":["hightail",0xf070a8],"Bandit Chief":["drills",0x8a38c8]};
+ const TAIL_AT=7164; // the model's ponytail and its band are its last triangles, from here on
+ let shortGeo=null;
+ function girlHair(mesh,style,colour){
+  if(style!=="ponytail"){
+   if(!shortGeo){const{geo}=girlData(),ix=geo.index.array;shortGeo=new T.BufferGeometry();
+    for(const[k,v] of Object.entries(geo.attributes))shortGeo.setAttribute(k,v);
+    shortGeo.setIndex(new T.BufferAttribute(ix.slice(0,TAIL_AT*3),1))}
+   mesh.geometry=shortGeo}
+  // repaint only the reddish-brown hair pixels, keeping their shading
+  const c=new T.Color(colour);
+  mesh.material.onBeforeCompile=sh=>{sh.uniforms.hairColour={value:c};sh.fragmentShader="uniform vec3 hairColour;\n"+sh.fragmentShader.replace("#include <map_fragment>",
+   `#include <map_fragment>
+   { vec3 t=texture2D(map,vUv).rgb;
+     if(t.r>.12&&t.r<.66&&t.g<t.r*.68&&t.b<t.r*.62&&t.r-t.g>.07)
+       diffuseColor.rgb=hairColour*clamp(dot(t,vec3(.3,.59,.11))/.27,.45,1.5); }`)};
+ }
+ // hair pieces, in head space: tapered locks, buns and ties
+ function hairStyle(head,style,colour,tie){
+  const hair=new T.MeshStandardMaterial({color:colour,roughness:.75,metalness:.05,envMap,side:T.DoubleSide}),band=shine(tie);
+  const lock=(pts,r0,r1,flat=1)=>{const curve=new T.CatmullRomCurve3(pts.map(p=>new T.Vector3(...p))),S=16,R=8,geo=new T.TubeGeometry(curve,S,1,R,false),at=geo.attributes.position;
+   for(let i=0;i<=S;i++){const c=curve.getPointAt(i/S),r=(r0+(r1-r0)*i/S)*(.75+.25*Math.sin(Math.min(1,i/S*2.5)*Math.PI/2));
+    for(let j=0;j<=R;j++){const n=i*(R+1)+j;at.setXYZ(n,c.x+(at.getX(n)-c.x)*r,c.y+(at.getY(n)-c.y)*r,c.z+(at.getZ(n)-c.z)*r*flat)}}
+   geo.computeVertexNormals();return part(geo,hair,0,0,0,head)};
+  const ball=(r,x,y,z,m=hair)=>part(orb(r),m,x,y,z,head);
+  const knot=(x,y,z,r=.035)=>ball(r,x,y,z,band);
+  const braid=pts=>{const curve=new T.CatmullRomCurve3(pts.map(p=>new T.Vector3(...p)));
+   for(let i=0;i<12;i++){const p=curve.getPointAt(i/12),r=.062-i*.0032,o=ball(r,p.x+(i%2?.018:-.018),p.y,p.z);o.scale.set(1,1.25,.85);o.rotation.z=i%2?.5:-.5}
+   const e=curve.getPointAt(1);knot(e.x,e.y,e.z,.028);lock([[e.x,e.y,e.z],[e.x,e.y-.07,e.z],[e.x,e.y-.14,e.z]],.035,.004)};
+  const both=fn=>[-1,1].forEach(fn);
+  if(style!=="ponytail")ball(.085,0,-.05,-.155).scale.set(1.25,1.15,.75); // closes the gap where the ponytail was
+  if(style==="bob")both(q=>lock([[q*.17,.04,-.04],[q*.23,-.1,-.02],[q*.17,-.23,.03]],.07,.01,.7));
+  else if(style==="twintails")both(q=>{knot(q*.21,.08,-.1,.045);lock([[q*.21,.08,-.1],[q*.37,.02,-.13],[q*.4,-.3,-.12],[q*.34,-.68,-.08]],.095,.006)});
+  else if(style==="buns")both(q=>{ball(.095,q*.17,.17,-.07);part(new T.TorusGeometry(.07,.018,6,18),band,q*.14,.14,-.06,head).rotation.set(-.9,q*.75,0)});
+  else if(style==="pigtailbuns")both(q=>{ball(.085,q*.2,.12,-.08);knot(q*.2,.12,.005,.028);lock([[q*.22,.08,-.1],[q*.29,-.14,-.12],[q*.27,-.42,-.09]],.055,.005)});
+  else if(style==="topknot"){knot(0,.2,-.07,.06);ball(.105,0,.28,-.08);lock([[0,.3,-.1],[0,.31,-.22],[0,.13,-.31],[0,-.08,-.3]],.06,.004)}
+  else if(style==="sidetail"){knot(.21,.07,-.08,.055);lock([[.21,.07,-.08],[.38,.03,-.08],[.39,-.3,-.02],[.29,-.66,.05]],.13,.006)}
+  else if(style==="braid")braid([[0,-.02,-.23],[0,-.25,-.27],[0,-.5,-.27],[0,-.78,-.29]]);
+  else if(style==="twinbraids")both(q=>braid([[q*.18,-.06,-.1],[q*.27,-.25,-.07],[q*.27,-.45,.04],[q*.23,-.66,.12]]));
+  else if(style==="long"){for(let i=-3;i<=3;i++){const x=i*.058;lock([[x,.05,-.17],[x*1.35,-.2,-.25],[x*1.6,-.52,-.27-(i%2?.02:0)],[x*1.7,-.92+Math.abs(i)*.045,-.28]],.07,.006,.55)}
+   both(q=>lock([[q*.17,.02,-.02],[q*.22,-.22,.02],[q*.2,-.48,.07]],.05,.005,.6))}
+  else if(style==="spiky"){for(let i=0;i<13;i++){const a=(i/12-.5)*4.2,x=Math.sin(a),z=-Math.cos(a),up=i%2?.11:-.03;
+    lock([[x*.15,up*.6,z*.15-.05],[x*.27,up,z*.25-.06],[x*.36,up+(i%2?.11:-.02),z*.32-.07]],.07,.003,.7)}
+   [-.09,0,.09].forEach((x,i)=>lock([[x,.15,-.06],[x*1.5,.27,-.1],[x*2.1,.31+(i%2)*.06,-.2]],.06,.003))}
+  else if(style==="sidebun"){ball(.125,-.2,-.05,-.14);part(new T.TorusGeometry(.09,.018,6,18),band,-.21,-.05,-.14,head).rotation.y=-1;
+   lock([[-.24,.06,-.15],[-.34,.12,-.19]],.012,.012);knot(-.34,.12,-.19,.028);lock([[.17,.03,-.04],[.24,-.18,.03],[.19,-.42,.12]],.055,.004,.7)}
+  else if(style==="hightail"){knot(0,.18,-.13,.065);lock([[0,.17,-.13],[0,.33,-.25],[0,.21,-.45],[0,-.15,-.46],[0,-.52,-.38]],.12,.005)}
+  else if(style==="drills")both(q=>{knot(q*.23,.07,-.07,.045);for(let i=0;i<12;i++){const t=i/12,r=.095*(1-t*.75),o=part(new T.TorusGeometry(r*.62,r*.52,8,16),hair,q*(.27+t*.05),.01-i*.048,-.06,head);o.rotation.set(Math.PI/2+q*.3,.25,0)}
+   lock([[q*.32,-.55,-.06],[q*.33,-.63,-.05],[q*.3,-.7,-.04]],.028,.003)});
+ }
+ function girlFoe(name,cls,tunic,trimC){
+  let bow=null;
+  const root=new T.Group(),body=group(0,0,0,root),armour=shine(tunic),trim=shine(trimC),grip=shine(0x34323e),[style,colour]=MOB_HAIR[name];
+  armour.side=T.DoubleSide;
+  const leg=q=>{const hip=group(q<0?-.147:.141,1.006,-.017,body),knee=group(q*.0235,-.389,-.042,hip);
+   part(tube(.108,.082,.46),armour,q*.022,-.23,.012,knee);part(tube(.116,.112,.07),trim,q*.008,-.01,0,knee);part(tube(.09,.09,.045),trim,q*.033,-.43,.015,knee);
+   // rounded boot and sole, big enough to cover her shoes
+   part(tube(.105,.13,.16),armour,q*.031,-.515,-.004,knee);part(orb(.1),armour,q*.031,-.542,.066,knee).scale.set(1.25,.95,2.1);
+   part(tube(.1,.1,.035),trim,q*.031,-.6,.058,knee).scale.set(1.3,1,2.3);return[hip,knee]};
+  const[legL,kneeL]=leg(-1),[legR,kneeR]=leg(1);
+  // breastplate lofted to her shape: [height, half width, back, front]
+  const rings=[[1.36,.195,-.16,.18],[1.44,.172,-.142,.184],[1.52,.19,-.135,.248],[1.6,.214,-.148,.282],[1.66,.21,-.162,.276],[1.705,.196,-.172,.238]],N=24,pts=[],ix=[];
+  rings.forEach(([y,x,b,f])=>{for(let i=0;i<=N;i++){const a=i/N*Math.PI*2;pts.push(Math.sin(a)*x,y,(f+b)/2+Math.cos(a)*(f-b)/2)}});
+  for(let r=0;r<rings.length-1;r++)for(let i=0;i<N;i++){const a=r*(N+1)+i,b=a+N+1;ix.push(a,a+1,b,a+1,b+1,b)}
+  const plate=new T.BufferGeometry();plate.setAttribute("position",new T.Float32BufferAttribute(pts,3));plate.setIndex(ix);plate.computeVertexNormals();part(plate,armour,0,0,0,body);
+  [rings[0],rings[5]].forEach(([y,x,b,f])=>{const o=part(new T.TorusGeometry(1,.07,6,32),trim,0,y,(f+b)/2,body);o.rotation.x=Math.PI/2;o.scale.set(x,(f-b)/2,.18)});
+  part(new T.OctahedronGeometry(.055),trim,0,1.56,.288,body);
+  // hanging plates, or a long coat for mages
+  if(cls==="mage"){const coat=part(new T.CylinderGeometry(.25,.47,.85,20,1,true,.55,Math.PI*2-1.1),armour,0,.8,-.03,body);coat.scale.z=.85;
+   const hem=part(new T.TorusGeometry(.465,.022,6,28),trim,0,.38,-.03,body);hem.rotation.x=Math.PI/2;hem.scale.y=.85}
+  else for(let n=0;n<6;n++){const a=(n+.5)/6*Math.PI*2,g=group(Math.sin(a)*.27,1.22,Math.cos(a)*.19-.03,body);g.rotation.y=a;const pl=part(cone(.11,.34,4),n%2?armour:trim,0,-.15,.02,g);pl.rotation.x=Math.PI-.25;pl.scale.z=.3}
+  const arm=q=>{const sh=group(q*.204,1.836,-.047,body),elbow=group(q*.054,-.28,.011,sh);
+   const sleeve=group(0,0,0,elbow);sleeve.quaternion.setFromUnitVectors(new T.Vector3(0,-1,0),new T.Vector3(q*.047,-.334,.074).normalize());sleeve.scale.setScalar(1.12);
+   part(tube(.08,.06,.24),armour,0,-.22,0,sleeve);part(tube(.088,.088,.04),trim,0,-.11,0,sleeve);part(orb(.06),armour,0,-.39,0,sleeve);
+   const pauldron=group(-q*.01,-.11,0,sh);pauldron.scale.setScalar(.85);
+   const pd=part(dome(.15),armour,q*.04,.02,0,pauldron);pd.rotation.z=-q*.45;const rim=part(new T.TorusGeometry(.145,.022,6,20),trim,q*.04,.02,0,pauldron);rim.rotation.set(Math.PI/2,q*.45,0);
+   part(cone(.05,.26,6),trim,q*.14,.14,0,pauldron).rotation.z=-q*.8;return[sh,elbow]};
+  const[armL,elbowL]=arm(-1),[armR,elbowR]=arm(1);
+  const head=group(0,2.11,0,body);
+  const weapon=group(.058,-.4,.095,elbowR);
+  if(cls==="melee"){part(box(.07,.025,.95),shine(0xe4ebf0),0,0,.6,weapon);part(cone(.05,.14,4),trim,0,0,1.14,weapon).rotation.x=Math.PI/2;part(box(.3,.07,.07),trim,0,0,.11,weapon);part(box(.05,.05,.2),grip,0,0,0,weapon)}
+  else if(cls==="archer"){bow=makeBow(weapon,armour,trim);makeQuiver(body,armour,trim)}
+  else{part(tube(.028,.035,1.5),shine(0x6b4a32),0,.25,.08,weapon);part(new T.OctahedronGeometry(.13),shine(0x8fe3ff),0,1.12,.08,weapon);part(new T.TorusGeometry(.16,.018,6,20),trim,0,1.12,.08,weapon)}
+  const skin=addGirl(root,{body,head,legL,kneeL,legR,kneeR,armL,armR,elbowL,elbowR});girlHair(skin,style,colour);
+  // skip drawing monsters that are off screen; the sphere is roomy enough for swings and falls
+  skin.geometry.boundingSphere=new T.Sphere(new T.Vector3(0,1.1,0),2.6);skin.frustumCulled=true;
+  hairStyle(head,style,colour,trimC); // added after the body so its joints stay in the rest pose
+  root.userData={weapon,body,legL,legR,kneeL,kneeR,armL,armR,elbowL,elbowR,cls,bow};root.traverse(n=>{if(n.isMesh)n.castShadow=true});return root;
+ }
  // a dragon built from tapered limbs: horns, jaws, teeth, scales, claws and ribbed wings
  function dragon(blue){
   const g=new T.Group(),body=group(0,0,0,g);
@@ -736,13 +830,13 @@ function makeWorld(){
  function areaFoe(f,shape){
   if(shape==="dragon")return dragon(true);
   if(shape!=="man")return beast(shape,f.cls);
-  const[tunic,trim,skin]=areaLook[f.name],m=figure(f.cls,{tunic,trim,skin,body:1,hair:2});
+  const[tunic,trim]=areaLook[f.name],m=girlFoe(f.name,f.cls,tunic,trim);
   if(f.name==="Bandit Chief")m.scale.setScalar(1.3);return m}
  const zoneLook=[[0x7d6a4f,0x8f7a5c],[0x4b4f57,0xc9622f],[0x2f5d63,0xa7c4c2],[0x444444,0x8f2f28]];
  function foeModel(f,zi){
   if(zi===3)return dragon();
   if(zi<0)return figure(f.cls,{tunic:0x8a3b5c,trim:0x2f3542});
-  const m=figure(f.cls,{tunic:zoneLook[zi][0],trim:zoneLook[zi][1],skin:[0x8d9a72,0xb5aaa0,0x86b0b0][zi]});
+  const m=girlFoe(f.name,f.cls,...zoneLook[zi]);
   if(f.cls==="melee")m.scale.setScalar(1.15);return m}
 
  let clock=0;const acts=new Map();
