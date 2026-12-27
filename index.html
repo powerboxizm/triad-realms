@@ -958,7 +958,10 @@ function makeWorld(){
 
  const POND={x:0,z:36,r:4.6},ARENA={x:-8.5,z:0},START={x:0,z:12};
  const SHOPS={weapon:["Weapon shop","Bram",["weapon"]],armour:["Armour shop","Odette",["armor","shield"]],potion:["Apothecary","Pip",["potion"]]};
- let shopNpc=null;
+ let shopNpc=null,talk=0;
+ const CHAT={weapon:["Welcome in! Mind the sharp end.","A better weapon tier means every swing lands harder.","The Bandit Chief has been eyeing my stock. Watch yourself out east."],
+  armour:["Come in, come in. Let's get you patched up.","Armour cuts the damage you take. Ward charms help you block.","Sea air rusts everything in the Sunken Keep. Bring your best plate."],
+  potion:["Hello, dear! Something for those bruises?","A potion gives back half your health. Carry a few.","The well out front mends you too, if you're patient."]};
  const V=(x,z)=>new T.Vector3(x,0,z),dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
  const ents=[];
  const tag=()=>{const el=document.createElement("div"),name=document.createElement("div"),bar=document.createElement("div"),fill=document.createElement("i");el.className="tag";bar.className="bar";bar.appendChild(fill);el.appendChild(name);el.appendChild(bar);$("labels").appendChild(el);return{el,name,bar,fill}};
@@ -1062,27 +1065,98 @@ function makeWorld(){
  const masonry=paint(256,stones("#4f4a43",["#9b9488","#b0a899","#857e73"],6),1);
  const tex=(geo,t,fallback,x,y,z,par)=>{const m=new T.Mesh(geo,new T.MeshLambertMaterial({color:t?0xffffff:fallback,map:t}));m.position.set(x,y,z);par.add(m);return m};
  // front of each building faces local +z
+ const houses=[];
+ // hollow houses: walls you collide with, a doorway, a swinging door, and a roof that lifts off when you're inside
  function building(x,z,face,w,d,roof,sign){
-  const g=group(x,0,z,scene);g.rotation.y=face;const wood=0x5a3a20,h=2.5,half=d/2;
-  tex(box(w+.15,.7,d+.15),masonry,0x8d8a84,0,.35,0,g);mesh(box(w,h-.6,d),0xe6cf9f,0,.7+(h-.6)/2,0,g);
-  [half+.03,-half-.03].forEach(zz_=>{[.72,1.75,h+.05].forEach(y=>mesh(box(w+.1,.13,.08),wood,0,y,zz_,g));
-   for(let i=0;i<=4;i++)mesh(box(.13,h-.55,.09),wood,-w/2+i*w/4,.7+(h-.6)/2,zz_,g);
-   [-1,1].forEach(q=>mesh(box(.1,1.25,.085),wood,q*w*.375,1.2,zz_,g).rotation.z=q*.75)});
-  [-w/2,w/2].forEach(xx=>[-half,0,half].forEach(zz_=>mesh(box(.14,h-.55,.14),wood,xx,.7+(h-.6)/2,zz_,g)));
+  const g=group(x,0,z,scene);g.rotation.y=face;const wood=0x5a3a20,plaster=0xe6cf9f,h=3,half=d/2,gap=.8,tall=2.65;
+  const c_=Math.round(Math.cos(face)),s_=Math.round(Math.sin(face)),turned=!!s_;
+  const world=(lx,lz)=>({x:x+lx*c_+lz*s_,z:z-lx*s_+lz*c_});
+  const solid=(lx,lz,hx,hz,pad)=>{const p=world(lx,lz);blocks.push({x:p.x,z:p.z,w:(turned?hz:hx)+pad,d:(turned?hx:hz)+pad,hide:true})};
+  const house={g,x,z,w,d,half,c:c_,s:s_,world,solid,sides:[],open:0};houses.push(house);
+  // one side of the house: nx,nz point outwards
+  const side=(nx,nz)=>{const up=group(0,0,0,g);house.sides.push({up,x:nx*c_+nz*s_,z:-nx*s_+nz*c_});return up};
+  const run=(up,cx,cz,len,alongX,out)=>{const at=(a,y,o)=>alongX?[cx+a,y,cz+o*out]:[cx+o*out,y,cz+a],size=(l,y,t)=>alongX?box(l,y,t):box(t,y,l);
+   tex(size(len,.75,.22),masonry,0x8d8a84,...at(0,.375,0),g);mesh(size(len,h-.75,.14),plaster,...at(0,.75+(h-.75)/2,0),up);
+   [.78,1.95,h].forEach(y=>mesh(size(len+.05,.13,.19),wood,...at(0,y,0),up));
+   for(let i=0;i<=2;i++)mesh(size(.13,h-.7,.19),wood,...at(-len/2+i*len/2,.75+(h-.75)/2,0),up);
+   solid(cx,cz,alongX?len/2:.1,alongX?.1:len/2,.36)};
+  const back=side(0,-1),front=side(0,1),seg=w/2-gap;
+  run(back,0,-half,w,true,-1);
+  [-1,1].forEach(q=>run(side(q,0),q*w/2,0,d,false,q));
+  [-1,1].forEach(q=>run(front,q*(gap+seg/2),half,seg,true,1));
+  mesh(box(gap*2,h-tall,.14),plaster,0,(h+tall)/2,half,front);mesh(box(gap*2+.2,.14,.22),wood,0,tall,half,front);
+  // windows, seen from both sides
+  [-1,1].forEach(q=>{const xx=q*(gap+seg/2),ww=Math.min(.7,seg-.35);mesh(box(ww+.14,.72,.2),wood,xx,1.4,half,front);mesh(box(ww,.58,.23),0xffd77a,xx,1.4,half,front);mesh(box(.05,.6,.25),wood,xx,1.4,half,front);mesh(box(ww,.05,.25),wood,xx,1.4,half,front);
+   mesh(box(ww+.2,.16,.22),0x6b4426,xx,.98,half+.2,front);[-.2,0,.2].forEach((o,i)=>mesh(ball(.09,6),[0xff6a8a,0xfff06a,0xffffff][i],xx+o,1.11,half+.22,front))});
+  // the door, hinged on one side
+  house.door=group(-gap,0,half,g);
+  mesh(box(gap*2-.06,tall-.06,.09),0x4a2c16,gap,(tall-.06)/2,0,house.door);[.45,1.3,2.15].forEach(y=>mesh(box(gap*2-.12,.09,.13),0x2e1c10,gap,y,0,house.door));
+  mesh(ball(.07,8),0xd9a441,gap*2-.25,1.2,.09,house.door);mesh(ball(.07,8),0xd9a441,gap*2-.25,1.2,-.09,house.door);
+  house.doorAt=world(0,half);
+  // plank floor
+  const floor=mesh(box(w-.1,.06,d-.1),0x8a6238,0,.02,0,g);floors.push(floor);
+  for(let lx=-w/2+.45;lx<w/2-.2;lx+=.45)mesh(box(.03,.01,d-.15),0x6b4a2a,lx,.056,0,g);
   // gable roof along the width
-  const rise=1.6,slope=Math.atan2(rise,half+.35),len=Math.hypot(rise,half+.35);
-  [-1,1].forEach(q=>tex(box(w+.7,.16,len),roofs[roof],roof==="teal"?0x1f8a6c:0xc5702f,0,h+rise/2+.08,q*(half+.35)/2,g).rotation.x=q*slope);
-  mesh(box(w+.75,.18,.22),wood,0,h+rise+.14,0,g);
-  [-w/2+.02,w/2-.02].forEach(xx=>{for(let i=0;i<5;i++){const t=(i+.5)/5;mesh(box(.1,rise/5+.02,d*(1-t)),0xe6cf9f,xx,h+t*rise,0,g)}mesh(box(.14,rise,.14),wood,xx,h+rise/2,0,g)});
-  mesh(box(.5,1.4,.5),0x9b958a,w*.28,h+rise,-half*.45,g);mesh(box(.64,.16,.64),0x857e73,w*.28,h+rise+.75,-half*.45,g);
-  mesh(box(.9,1.55,.1),0x4a2c16,0,.78,half+.08,g);mesh(box(1.1,.14,.12),wood,0,1.62,half+.1,g);mesh(ball(.05,8),0xd9a441,.25,.8,half+.16,g);
-  [-w*.32,w*.32].forEach(xx=>{mesh(box(.8,.7,.07),wood,xx,1.3,half+.06,g);mesh(box(.64,.54,.08),0xffd77a,xx,1.3,half+.07,g);mesh(box(.05,.56,.09),wood,xx,1.3,half+.08,g);mesh(box(.66,.05,.09),wood,xx,1.3,half+.08,g);mesh(box(.85,.16,.22),0x6b4426,xx,.9,half+.16,g);[-.25,0,.25].forEach((o,i)=>mesh(ball(.09,6),[0xff6a8a,0xfff06a,0xffffff][i],xx+o,1.03,half+.18,g))});
-  if(sign){mesh(box(.08,.08,.9),wood,w*.14+.5,2.2,half+.45,g);const b=group(w*.14+.5,1.85,half+.75,g);mesh(box(.08,.55,.65),0x8a5a30,0,0,0,b);
+  const top=house.roof=group(0,0,0,g),rise=1.6,slope=Math.atan2(rise,half+.35),len=Math.hypot(rise,half+.35);
+  [-1,1].forEach(q=>tex(box(w+.7,.16,len),roofs[roof],roof==="teal"?0x1f8a6c:0xc5702f,0,h+rise/2+.08,q*(half+.35)/2,top).rotation.x=q*slope);
+  mesh(box(w+.75,.18,.22),wood,0,h+rise+.14,0,top);
+  [-w/2+.02,w/2-.02].forEach(xx=>{for(let i=0;i<5;i++){const t=(i+.5)/5;mesh(box(.1,rise/5+.02,d*(1-t)),plaster,xx,h+t*rise,0,top)}mesh(box(.14,rise,.14),wood,xx,h+rise/2,0,top)});
+  mesh(box(.5,1.4,.5),0x9b958a,w*.28,h+rise,-half*.45,top);mesh(box(.64,.16,.64),0x857e73,w*.28,h+rise+.75,-half*.45,top);
+  if(sign){mesh(box(.08,.08,.9),wood,w*.14+.75,2.55,half+.45,front);const b=group(w*.14+.75,2.2,half+.75,front);mesh(box(.08,.55,.65),0x8a5a30,0,0,0,b);
    [-.07,.07].forEach(o=>{if(sign==="weapon"){[-1,1].forEach(q=>mesh(box(.04,.45,.07),0xdfe8ee,o,0,0,b).rotation.x=q*.75)}else if(sign==="armour")mesh(cyl(.19,.19,.04,6),0x3f7fd0,o,0,0,b).rotation.z=Math.PI/2;else mesh(ball(.14,10),0xd8405a,o,-.05,0,b)})}
-  const turned=Math.abs(Math.sin(face))>.5,bw=(turned?d:w)/2+.35,bd=(turned?w:d)/2+.35;blocks.push({x,z,w:bw,d:bd});
+  furnish(house,sign,back);return house;
+ }
+ // counters and wares for shops, simple furniture for homes
+ function furnish(house,kind,back){
+  const{g,w,half,solid}=house,wood=0x6b4426,light=0x9a7242,steel=0xdfe8ee;
+  if(!kind){
+   mesh(cyl(.45,.45,.08,14),light,-w/4,.75,-half*.3,g);mesh(cyl(.07,.1,.72,8),wood,-w/4,.37,-half*.3,g);solid(-w/4,-half*.3,.45,.45,.15);
+   [-.7,.7].forEach(o=>mesh(cyl(.2,.2,.42,10),wood,-w/4+o,.21,-half*.3,g));
+   mesh(box(1,.4,1.7),wood,w/2-.65,.2,-half+.98,g);mesh(box(.92,.14,1.6),0xc23b4a,w/2-.65,.46,-half+.98,g);mesh(box(.7,.14,.35),0xf6f1ee,w/2-.65,.57,-half+.38,g);solid(w/2-.65,-half+.98,.5,.85,.15);
+   return}
+  mesh(box(2.4,.85,.42),wood,0,.43,-.25,g);mesh(box(2.56,.09,.56),light,0,.9,-.25,g);[-.8,0,.8].forEach(o=>mesh(box(.5,.55,.03),light,o,.43,-.03,g));solid(0,-.25,1.28,.28,.25);
+  mesh(box(1.6,.02,.9),0x7a2f3a,0,.06,half-.75,g);
+  const lamp=new T.Mesh(box(.2,.26,.14),new T.MeshBasicMaterial({color:0xffd77a}));lamp.position.set(0,2.3,-half+.18);back.add(lamp);
+  if(kind==="weapon"){[-1.6,-1.2,1.2,1.6].forEach(o=>{mesh(box(.09,1,.04),steel,o,1.75,-half+.14,back);mesh(box(.34,.07,.08),0xd9a441,o,1.2,-half+.15,back);mesh(box(.08,.26,.08),wood,o,1.05,-half+.15,back)});
+   [-.7,0,.7].forEach((o,i)=>{const m=mesh(box(.6,.04,.09),steel,o,.98,-.22,g);m.rotation.y=.2*(i-1);mesh(box(.08,.06,.24),0xd9a441,o-.22,.98,-.22,g)})}
+  else if(kind==="armour"){[-1.45,1.45].forEach(o=>{const s=mesh(cyl(.42,.42,.07,6),0x3f7fd0,o,1.7,-half+.16,back);s.rotation.x=Math.PI/2;mesh(ball(.12,10),0xd9a441,o,1.7,-half+.2,back)});
+   [-.75,.75].forEach(o=>{mesh(ball(.19,12),0xaeb8c4,o,1.12,-.25,g);mesh(box(.04,.16,.3),0xd9a441,o,1.27,-.25,g)});
+   mesh(cyl(.05,.05,1.1,8),wood,w/2-.45,.55,-half+.45,g);mesh(cyl(.3,.22,.65,10),0xaeb8c4,w/2-.45,1.25,-half+.45,g);mesh(ball(.17,10),0xaeb8c4,w/2-.45,1.78,-half+.45,g);solid(w/2-.45,-half+.45,.3,.3,.2)}
+  else{const cols=[0xff4a5a,0x4ab8ff,0x8ee04a,0xd86bff,0xffc93a];
+   [1.25,1.75].forEach((y,row)=>[-1.25,1.25].forEach(o=>{mesh(box(1.2,.07,.28),wood,o,y,-half+.25,back);for(let i=0;i<4;i++){const c=cols[(i+row*2+(o>0?1:0))%5];mesh(ball(.11,10),c,o-.42+i*.28,y+.14,-half+.25,back);mesh(cyl(.035,.035,.1,6),0xf6f1ee,o-.42+i*.28,y+.28,-half+.25,back)}}));
+   [-.85,-.55,.8].forEach((o,i)=>{mesh(ball(.11,10),cols[i],o,1.06,-.25,g);mesh(cyl(.035,.035,.12,6),0xf6f1ee,o,1.2,-.25,g)});
+   mesh(cyl(.36,.28,.45,12),0x2e2a30,-w/2+.55,.28,-half+.55,g);mesh(cyl(.3,.3,.04,12),0x7dff9a,-w/2+.55,.5,-half+.55,g);solid(-w/2+.55,-half+.55,.36,.36,.2)}
+ }
+ const houseAt=p=>houses.find(h=>{const dx=p.x-h.x,dz=p.z-h.z;return Math.abs(dx*h.c-dz*h.s)<h.w/2&&Math.abs(dx*h.s+dz*h.c)<h.half});
+ // the next point to walk to: through doorways, and around the outside of a house to reach its door
+ function route(from,to){
+  const a=houseAt(from),b=houseAt(to);if(a===b)return to;
+  const h=a||b,dx=from.x-h.x,dz=from.z-h.z,lx=dx*h.c-dz*h.s,lz=dx*h.s+dz*h.c,at=(x,z)=>{const p=h.world(x,z);return V(p.x,p.z)};
+  const lined=Math.abs(lx)<.3;
+  if(a)return lined&&lz>h.half-1?at(0,h.half+1.1):at(0,h.half-.8);
+  if(lined&&lz<h.half+1.3&&lz>0)return at(0,h.half-.8);
+  const q=lx<0?-1:1,wide=h.w/2+.75,ahead=h.half+1;
+  if(lz<h.half+.5){ // beside or behind: go round the corner first
+   if(lz<-h.half&&Math.abs(lx)<wide-.1)return at(q*wide,-h.half-.75);
+   return at(q*wide,ahead)}
+  return at(0,h.half+1.1);
+ }
+ // doors swing for anyone close; roof and the walls facing the camera hide while you're inside
+ function houseFrame(dt){
+  const here=houseAt(pos);
+  for(const h of houses){
+   const near=[pos,...[...others.values()].map(o=>o.m.position)].some(p=>dist(p,h.doorAt)<2.1);
+   h.open+=((near?1:0)-h.open)*Math.min(1,dt*7);h.door.rotation.y=h.open*1.8;
+   const inside=h===here;h.roof.visible=!inside;
+   for(const s of h.sides)s.up.visible=!inside||s.x*Math.sin(yaw)+s.z*Math.cos(yaw)<.25;
+   h.door.scale.y=h.sides[1].up.visible?1:.28;
+  }
+  if(shopNpc){const m=shopNpc.m,facing=panel==="shop";turn(m,facing?Math.atan2(pos.x-m.position.x,pos.z-m.position.z):shopNpc.face0,dt)}
  }
  const L=Math.PI/2,R=-Math.PI/2; // face east, face west
- building(7.3,9,R,4.6,3.8,"teal","weapon");building(-7.3,9,L,4.6,3.8,"teal","armour");building(-7.3,16,L,4.6,3.8,"clay","potion");
+ // each shopkeeper stands behind the counter in their own shop
+ [["weapon",building(7.3,9,R,4.6,3.8,"teal","weapon"),R],["armour",building(-7.3,9,L,4.6,3.8,"teal","armour"),L],["potion",building(-7.3,16,L,4.6,3.8,"clay","potion"),L]].forEach(([k,house,face])=>{
+  const e=ents.find(e=>e.shop===k),p=house.world(0,-1.05);e.house=house;e.face0=face;e.home=V(p.x,p.z);e.m.position.set(p.x,.05,p.z);e.m.rotation.y=face});
  building(7.3,23,R,4.4,3.8,"clay");
  building(0,25.2,Math.PI,5.5,3.4,"clay");
  // cobbled street and plaza
@@ -1466,13 +1540,14 @@ function makeWorld(){
    STATS.map(k=>`<div class="row"><div><b class="num">${SN[k]} ${P.stats[k]}</b><div class="mute">${HELP[k]}</div></div><button data-a="stat" data-v="${k}" ${P.points?"":"disabled"} aria-label="Raise ${SN[k]}">+1</button></div>`).join("")+
    `<div class="row"><b>Appearance</b><span class="row"><button data-a="body">Body ${P.body?"B":"A"}</button><button data-a="hair">Hair colour ${P.hair+1}/6</button></span></div>`+
    `<p class="mute">Fights run on your stats. Better gear means harder hits, faster attacks and less damage taken.</p><button data-a="reset">${armed?"Tap again to delete for good":"Delete hero and start again"}</button>`;
-  else{const[title,who,sells]=SHOPS[shopNpc.shop];el.innerHTML=top(title+": "+who)+`<p class="mute">You have ${P.gold} gold.</p>`+
+  else{const[title,who,sells]=SHOPS[shopNpc.shop];el.innerHTML=top(title+": "+who)+`<p>“${CHAT[shopNpc.shop][talk%3]}”</p><div class="row"><span class="mute">You have ${P.gold} gold.</span><button data-a="talk">Chat</button></div>`+
    (sells[0]==="potion"?`<div class="row"><div><b>Potion</b> (have ${P.potions})<div class="mute">Restores half your health</div></div><button data-a="buy" data-v="potion" ${P.gold>=25&&P.potions<99?"":"disabled"}>25 gold</button></div>`:
    sells.map(k=>{const g=GEAR[k],t=P.gear[k],c=g.c*(t+1)**2;return `<div class="row"><div><b>${g.n}</b> tier ${t}<div class="mute">${g.d}</div></div><button data-a="buy" data-v="${k}" ${t<10&&P.gold>=c?"":"disabled"}>${t<10?c+" gold":"Maxed"}</button></div>`}).join(""))}
  }
  $("panel").addEventListener("click",ev=>{const b=ev.target.closest("button[data-a]");if(!b)return;const a=b.dataset.a,v=b.dataset.v;
   if(a==="close")return openPanel("");
   if(a==="fishstart")return startFishing();
+  if(a==="talk")talk++;
   if(["pick","unpick","wear","unequip","sell"].includes(a)){gearAction(a,v);return drawPanel()}
   if(["say","challenge","accept","decline"].includes(a))return playerAction(a);
   if(a==="body"||a==="hair"||a==="stat"||a==="buy")return act_(a,v);
@@ -1522,7 +1597,12 @@ function makeWorld(){
    if(d&&e!==d)return msg("Finish your duel first, or walk away to forfeit.");
    if(e.kind==="fish"){fishSpot=e;return openPanel("fish")}
    target=e;dest=null;return}
-  const f=ray.intersectObjects(floors)[0];if(f){dest=V(f.point.x,f.point.z);target=null}
+  const f=ray.intersectObjects(floors)[0];
+  // tapping a house from outside takes you in through its door
+  const shown=n=>{for(;n;n=n.parent)if(!n.visible)return false;return true},wall=ray.intersectObjects(houses.map(o=>o.g),true).find(o=>shown(o.object));
+  if(wall&&(!f||wall.distance<f.distance-.05)){const o=houses.find(o=>{for(let n=wall.object;n;n=n.parent)if(n===o.g)return true});
+   if(houseAt(pos)!==o){const p=o.world(0,o.half-1);dest=V(p.x,p.z);target=null;return}}
+  if(f){dest=V(f.point.x,f.point.z);target=null}
  });
  const DIR={arrowup:[0,-1],w:[0,-1],arrowdown:[0,1],s:[0,1],arrowleft:[-1,0],a:[-1,0],arrowright:[1,0],d:[1,0]};
  addEventListener("keydown",ev=>{const k=ev.key.toLowerCase();if(!P||ev.target.tagName==="INPUT")return;if(DIR[k]){keys[k]=1;ev.preventDefault()}});
@@ -1642,13 +1722,13 @@ function makeWorld(){
    let dx=joy.x,dz=joy.z;for(const k in keys){dx+=DIR[k][0];dz+=DIR[k][1]}
    {const c_=Math.cos(yaw),s_=Math.sin(yaw);[dx,dz]=[dx*c_+dz*s_,-dx*s_+dz*c_]}
    if(dx||dz){dest=target=null;hero.rotation.y=step(pos,V(pos.x+dx*9,pos.z+dz*9),(mounted?9:4.5)*Math.min(1,Math.hypot(dx,dz)),dt);walking=moving=true}
-   else if(dest){moving=true;if(dist(pos,dest)<.1)dest=null;else{hero.rotation.y=step(pos,dest,mounted?9:4.5,dt);walking=true}}
+   else if(dest){moving=true;if(dist(pos,dest)<.1)dest=null;else{hero.rotation.y=step(pos,route(pos,dest),mounted?9:4.5,dt);walking=true}}
    else if(target&&target.kind==="fish"){const e=target;moving=true;
     if(dist(pos,e.shore)>.15){hero.rotation.y=step(pos,e.shore,mounted?9:4.5,dt);walking=true}else{target=null;beginCast(e)}}
    else if(target){const e=target,near=e.kind==="mob"||e.kind==="rival"?reach():2.2;
     hero.rotation.y=Math.atan2(e.m.position.x-pos.x,e.m.position.z-pos.z);
-    if(dist(pos,e.m.position)>near){step(pos,e.m.position,mounted?9:4.5,dt);walking=true}
-    else if(e.kind==="shop"){shopNpc=e;openPanel("shop");target=null}
+    if((e.house&&houseAt(pos)!==e.house)||dist(pos,e.m.position)>near){const p=route(pos,e.m.position);hero.rotation.y=step(pos,p,mounted?9:4.5,dt);walking=true}
+    else if(e.kind==="shop"){shopNpc=e;talk=0;openPanel("shop");target=null}
     else if(e.kind==="well"){msg("The well restores you while you stand near it.");target=null}
     else if(e.kind==="rival"&&!e.on&&!e.dead){ents.forEach(o=>o.kind==="mob"&&calm(o));engage(e);hp=maxHp;cd=me_().every;e.cd=e.f.every;msg("Duel with "+e.r.name+"!")}
     else if(!e.dead)engage(e)}
@@ -1662,7 +1742,8 @@ function makeWorld(){
   {const a=areaAt(pos.x,pos.z),hm=HOMES.find(q=>Math.hypot(pos.x-q.x,pos.z-q.z)<8),here=hm?hm.n:a>=0?ZONES[a].n:Math.abs(pos.x)<12&&pos.z>28?"Willow Pond":Math.abs(pos.x)<12&&pos.z>3&&pos.z<27?"Town":"";
    if(here&&here!==place){place&&msg(here+(hm?" · level "+ZONES[Math.min(3,Math.floor(HOMES.indexOf(hm)/3))].lv:a>=0?" · level "+ZONES[a].lv:""));place=here}}
   cd-=dt;
-  if(panel==="shop"&&dist(pos,shopNpc.home)>3.5)openPanel("");
+  if(panel==="shop"&&(dist(pos,shopNpc.home)>3.5||houseAt(pos)!==shopNpc.house))openPanel("");
+  if(mounted&&houseAt(pos))setMount(false); // no wolves indoors
   for(const e of ents){
    e.walking=false;if(e.kind!=="mob"||!e.snaps)continue;
    glide(e,dt);
@@ -1690,7 +1771,7 @@ function makeWorld(){
   const k=6;g.setTransform(1,0,0,1,0,0);g.fillStyle="#4c8a34";g.fillRect(0,0,208,208);g.translate(104,104);g.rotate(yaw);g.scale(k,k);g.translate(-pos.x,-pos.z);
   g.strokeStyle="#c9ad7c";g.lineWidth=1.6;PATHS.forEach(([a,b,c_,d])=>{g.beginPath();g.moveTo(a,b);g.lineTo(c_,d);g.stroke()});g.fillStyle="#c9ad7c";g.beginPath();g.arc(0,20,3.4,0,7);g.fill();g.beginPath();g.arc(ARENA.x,ARENA.z,3.6,0,7);g.fill();
   g.fillStyle="#2f9fc4";g.beginPath();g.arc(POND.x,POND.z,POND.r,0,7);g.fill();
-  g.fillStyle="#1f7a62";blocks.forEach(b=>b.w>1.3&&g.fillRect(b.x-b.w,b.z-b.d,b.w*2,b.d*2));
+  g.fillStyle="#1f7a62";blocks.forEach(b=>!b.hide&&b.w>1.3&&g.fillRect(b.x-b.w,b.z-b.d,b.w*2,b.d*2));houses.forEach(h=>{const w=h.s?h.d:h.w,d=h.s?h.w:h.d;g.fillRect(h.x-w/2,h.z-d/2,w,d)});
   for(const e of ents){if(e.dead)continue;g.fillStyle={mob:"#ff4a3a",rival:"#ffe63b",shop:"#3fe6ff",well:"#9fd8ff",fish:"#ffffff"}[e.kind];g.beginPath();g.arc(e.m.position.x,e.m.position.z,.55,0,7);g.fill()}
   others.forEach(o=>{g.fillStyle="#ff7ae0";g.beginPath();g.arc(o.m.position.x,o.m.position.z,.65,0,7);g.fill()});
   g.translate(pos.x,pos.z);g.rotate(Math.PI-hero.rotation.y);g.fillStyle="#fff";g.beginPath();g.moveTo(0,-1.3);g.lineTo(.85,.9);g.lineTo(-.85,.9);g.fill();
@@ -1718,7 +1799,7 @@ function makeWorld(){
   hero.position.copy(pos);pose(hero,walking&&!mounted);ride(hero,mounted,dt);
   horses.forEach((h,m)=>{if(!m.parent){scene.remove(h);horses.delete(m)}});
   for(const e of ents)if(e.kind!=="well"&&e.kind!=="fish")pose(e.m,e.walking);
-  fishFrame(dt);
+  fishFrame(dt);houseFrame(dt);
   folk.forEach(m=>pose(m,false));
   for(const e of ents)e.m.visible=!(e.dead&&e.dead<6&&e.kind==="mob")&&!(e.m.userData.wings&&dist(pos,e.m.position)>40);
   shot.visible=false;
