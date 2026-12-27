@@ -38,7 +38,7 @@ async function db(...cmd){
 /* ---------- game rules: read from index.html so client and server always agree ---------- */
 const html=page.toString(),cut_=(a,b)=>{const i=html.indexOf(a),j=html.indexOf(b,i);if(i<0||j<0)throw new Error("index.html is missing game rules");return html.slice(i,j)};
 const G=new Function(cut_("const STATS=","let P=null")+cut_("const need=","function allRivals").replace(/function reward[^\n]*/,"")+
-  ";return{STATS,CLS,ZONES,GEAR,SLOTS,BAG,clean,newHero,fighter,monster,hit,rollItem,itemName,sellPrice,need,fneed,FISH}")();
+  ";return{STATS,CLS,ZONES,HOMES,GEAR,SLOTS,BAG,clean,newHero,fighter,monster,hit,rollItem,itemName,sellPrice,need,fneed,FISH}")();
 
 /* ---------- saves are batched; one queue stops a delete and a save from crossing ---------- */
 const pending=new Map();
@@ -168,8 +168,8 @@ async function act(req,res){
 const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 const mobs=[];
 G.ZONES.forEach((z,zi)=>z.m.forEach((d,i)=>{
-  const f=G.monster(zi,i),area=zi>3,x=area?d[4]:z.m.length>1?(i-1)*3.4:0,pz=area?d[5]:-zi*11-(i===1||z.boss?2.8:.8);
-  mobs.push({f,zi,x,z:pz,home:{x,z:pz},hp:f.max,dead:0,cd:1,foe:null,by:new Set(),hits:0,swings:0,
+  const f=G.monster(zi,i),area=zi>3,x=area?d[4]:zi===0?G.HOMES[i].x:z.m.length>1?(i-1)*3.4:0,pz=area?d[5]:zi===0?G.HOMES[i].z:-zi*11-(i===1||z.boss?2.8:.8);
+  mobs.push({f,zi,x,z:pz,home:{x,z:pz},hp:f.max,dead:0,rest:0,wp:null,cd:1,foe:null,by:new Set(),hits:0,swings:0,
     aggro:area?f.name==="Marsh Spider"||d[0]==="Bandit Chief":i===1&&!z.boss,range:f.cls==="melee"||z.boss?2.2:4.5});
 }));
 const allowed=(h,m)=>h.level>=G.ZONES[m.zi].lv-1;
@@ -187,7 +187,7 @@ function kill(m){
       if(h.bag.length<G.BAG){h.bag.push(i);loot=" Dropped: "+G.itemName(i)+"!"}else{h.gold+=G.sellPrice(i);loot=" Bag full, loot sold."}}
     p.note="+"+xp+" XP, +"+gold+" gold."+loot+(up?" Level up!":"");changed(p.user,h);
   }
-  calm(m);m.dead=8;m.x=m.home.x;m.z=m.home.z;
+  calm(m);m.dead=8;m.x=m.home.x;m.z=m.home.z;m.wp=null;
 }
 
 function tick(dt){
@@ -220,8 +220,10 @@ function tick(dt){
       p=m.foe=[...m.by].find(q=>players.has(q.token)&&q.box.hero&&!q.fallen&&dist(q,m.home)<=9)||null;
       if(!p)calm(m);
     }
-    const to=p||m.home,d=dist(m,to),gap=p?m.range:.1;
-    if(d>gap){const s=Math.min(d,(p?2.6:3)*dt);m.x+=(to.x-m.x)/d*s;m.z+=(to.z-m.z)/d*s}
+    // Mossy Road monsters stroll around their area between fights
+    if(!p&&m.zi===0&&(m.rest-=dt)<=0){const a=Math.random()*7,r=1+Math.random()*4.5;m.wp={x:m.home.x+Math.cos(a)*r,z:m.home.z+Math.sin(a)*r};m.rest=4+Math.random()*4}
+    const stroll=!p&&m.wp&&dist(m,m.home)<=6,to=p||(stroll?m.wp:m.home),d=dist(m,to),gap=p?m.range:.1;
+    if(d>gap){const s=Math.min(d,(p?2.6:stroll?1.2:3)*dt);m.x+=(to.x-m.x)/d*s;m.z+=(to.z-m.z)/d*s}
     if(p&&dist(p,m)<=m.range+.3&&m.cd<=0){
       const h=p.box.hero;m.cd=m.f.every;m.swings++;p.hp-=G.hit(m.f,G.fighter(h)).dmg;
       if(p.hp<=0){const lost=Math.floor(h.gold*.1);h.gold-=lost;p.hp=0;p.fallen=2;p.target=-1;p.note="You fell and dropped "+lost+" gold.";changed(p.user,h)}

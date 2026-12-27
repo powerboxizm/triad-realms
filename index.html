@@ -49,6 +49,18 @@ input{font:16px var(--body);padding:9px;border-radius:6px;border:1px solid var(-
 #panel.big button.slot.on{outline:3px solid #ffd36b}.slot .ic{font-size:24px;line-height:1.2}.slot .dim{opacity:.25}.slot small{font-size:10px;font-weight:400}
 .line{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid #3a3024;padding:3px 2px}.line>span:first-child{color:#f4e27a}.line em{color:#6fe06f;font-style:normal}
 .detail{position:sticky;bottom:-14px;background:#000;border:2px solid #c99a2a;border-radius:8px;padding:10px;display:flex;flex-direction:column;gap:6px}
+#rot{display:none}
+@media (orientation:portrait) and (pointer:coarse){#rot{display:flex;position:fixed;inset:0;z-index:50;background:#10161c;color:#fff;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:24px}}
+@media (orientation:landscape){
+ main{max-width:none;padding:0;gap:0}main>h1,#status{display:none}
+ #world{height:100vh;height:100dvh;min-height:0;border:0;border-radius:0}
+ #top,#bottom{left:max(8px,env(safe-area-inset-left,0px));right:max(8px,env(safe-area-inset-right,0px))}
+ #top{flex-direction:row;align-items:flex-start;gap:6px}#top>.chip{width:min(260px,36vw);flex:none}#top>.row{flex:1;justify-content:flex-end;gap:4px;margin-right:92px}
+ #map{top:8px;right:max(8px,env(safe-area-inset-right,0px));width:84px;height:84px}
+ #bottom{display:grid;grid-template-columns:auto 1fr auto;align-items:end;gap:6px}
+ #stick{grid-column:1;grid-row:1/3}#msg{grid-column:2;grid-row:2;justify-self:center}#moves{grid-column:3;grid-row:1}#bottom>.row{grid-column:3;grid-row:2;justify-content:flex-end}#hint{display:none}
+ #panel,#panel.big{left:auto;right:max(8px,env(safe-area-inset-right,0px));top:8px;bottom:8px;width:min(440px,64vw);max-height:none}
+}
 @media (prefers-reduced-motion:reduce){.pop{animation-duration:.9s;animation-name:none}}
 </style>
 <main>
@@ -68,9 +80,10 @@ input{font:16px var(--body);padding:9px;border-radius:6px;border:1px solid var(-
 <div id="create" class="card">Opening the gates…</div>
 <div id="world" hidden>
  <canvas id="cv" aria-label="3D world"></canvas><div id="labels"></div>
+ <div id="rot"><b>Turn your phone sideways to play</b><button class="go" id="full">Go full screen</button></div>
  <div id="top">
   <div class="chip"><div class="row num"><span id="who"></span><span id="gold"></span></div><div class="bar"><i id="hpbar"></i></div><div class="row num"><span id="hptext"></span><span id="xptext"></span></div><div class="bar xp"><i id="xpbar"></i></div></div>
-  <div class="row"><button id="auto"></button><button id="gfx"></button><button id="herobtn">Hero</button><button id="logout">Log out</button><button id="gearbtn">Equipment</button><button id="chatbtn" hidden>Chat</button><span class="chip" id="online">Connecting…</span></div>
+  <div class="row"><button id="auto"></button><button id="gfx"></button><button id="herobtn">Hero</button><button id="logout">Log out</button><button id="full2">Full screen</button><button id="gearbtn">Equipment</button><button id="chatbtn" hidden>Chat</button><span class="chip" id="online">Connecting…</span></div>
  </div>
  <canvas id="map" width="208" height="208" aria-label="Minimap"></canvas>
  <div id="bottom">
@@ -166,6 +179,8 @@ const ZONES=[{n:"Mossy Road",lv:1,m:[["Mud Golem","melee","armoured"],["Bog Witc
  {n:"Murkwater Swamp",lv:3,tint:0x3f5a3a,m:[["Bog Slime","mage","armoured","slime",-17,21],["Bog Slime","mage","armoured","slime",-21,14],["Marsh Spider","archer","quick","spider",-25,23],["Marsh Spider","archer","quick","spider",-30,16],["Swamp Lurker","melee","brute","man",-29,26]]},
  {n:"Bandit Camp",lv:6,tint:0xa08a5a,m:[["Cutthroat","melee","quick","man",19,1],["Cutthroat","melee","quick","man",29,2],["Camp Archer","archer","even","man",23,-4],["Bandit Chief","melee","armoured","man",30,-4]]},
  {n:"Frost Roost",lv:20,tint:0x86a6bd,boss:1,m:[["Blue Dragon","mage","even","dragon",-6.5,-51],["Blue Dragon","mage","even","dragon",6.5,-51]]}];
+// Mossy Road monsters each have their own area
+const HOMES=[{n:"Golem Quarry",x:-21,z:-1,tint:0x8a8578},{n:"Witch's Hollow",x:-22,z:-18,tint:0x4e5a3c},{n:"Bandit's Rest",x:21,z:-18,tint:0xa58f5c}];
 const GEAR={weapon:{n:"Weapon",d:"+4 attack per tier",c:60},armor:{n:"Armour",d:"+3 Defence per tier",c:50},shield:{n:"Ward charm",d:"+3 Block per tier",c:40}};
 const $=id=>document.getElementById(id),rnd=n=>Math.floor(Math.random()*n);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
@@ -429,6 +444,32 @@ function makeWorld(){
    [-1,1].forEach(q=>add(new T.ConeGeometry(.028,.17,4),wpT,0,q*.07,.12,weapon,q<0?2.4:.7))}
   if(p.eq&&p.eq.offhand){const[om,ot]=wear("offhand",bronze,gold),g=group(-.08,-.22,.04,elbowL);g.rotation.y=-Math.PI/2;
    add(new T.CylinderGeometry(.19,.19,.035,8),om,0,0,0,g,Math.PI/2);ring(.19,.018,ot,0,0,.02,g,0);gem(.045,0,0,.035,g,ot,om)}
+  // fine detail
+  const stud=(m,x,y,z,par,r=.011)=>ball(r,m,x,y,z,par);
+  for(let i=0;i<14;i++){const a=i/14*Math.PI*2;stud(beltT,Math.sin(a)*.2,1.2,Math.cos(a)*.158,body,.012);stud(chT,Math.sin(a)*.158,1.46,Math.cos(a)*.115,body,.008)}
+  [-1,1].forEach(q=>{
+   for(let i=0;i<5;i++){const a=.4+i*.55;stud(chT,q*(.08+Math.cos(a)*.085),1.6-Math.sin(a)*.078,.165,body,.008)}
+   add(new T.BoxGeometry(.012,.13,.012),chT,q*.04,1.67,.165,body,0,0,q*.6);
+   add(new T.BoxGeometry(.014,.17,.012),chT,q*.075,1.34,.11,body,0,q*.5,q*.35);
+   for(let i=0;i<3;i++)stud(lgT,q*(.2+i*.012),1.13-i*.075,.085,body)});
+  [kneeL,kneeR].forEach(k=>{[-1,1].forEach(q=>{stud(btT,q*.07,0,.04,k,.016);add(new T.ConeGeometry(.02,.13,4),btT,q*.068,-.1,.015,k,0,0,-q*.3)});
+   for(let i=0;i<4;i++)stud(btT,0,-.08-i*.075,.08-i*.006,k,.009);add(new T.OctahedronGeometry(.025),btM,0,.02,.095,k);ring(.072,.008,btT,0,-.49,0,k)});
+  [elbowL,elbowR].forEach(e=>{[-.15,-.21,-.27].forEach(y=>ring(.062-(-.15-y)*.12,.006,glT,0,y,0,e));
+   for(let i=0;i<3;i++)stud(glT,0,-.14-i*.07,.068-i*.008,e,.009);gem(.018,0,-.2,.078,e,glT,glM)});
+  [armL,armR].forEach((s,n)=>{const q=n?1:-1;for(let i=0;i<5;i++){const a=-1.2+i*.6;stud(chT,q*.04+Math.sin(a)*.12,.055,Math.cos(a)*.12,s,.012)}gem(.022,q*.06,.11,.09,s,chT,chM)});
+  for(let i=0;i<16;i++){const a=i/16*Math.PI*2;stud(htT,Math.sin(a)*.17,.04,Math.cos(a)*.17,top,.007)}
+  gem(.018,-.13,.05,.115,top,htT,htM);ring(.265,.006,htT,0,.013,0,top);
+  // cape: gold borders, pointed hem, folds and a back emblem
+  const onCape=(t,u,out=.008)=>{const a=Math.PI+u*1.15,r=.21+.23*t+out;return[Math.sin(a)*r,-1.3*t,.04+Math.cos(a)*r]};
+  const strip=(from,to,w,m)=>{const d=new T.Vector3(to[0]-from[0],to[1]-from[1],to[2]-from[2]),s=add(new T.CylinderGeometry(w,w,d.length(),6),m,(from[0]+to[0])/2,(from[1]+to[1])/2,(from[2]+to[2])/2,cape);s.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),d.normalize())};
+  const[,cpT]=wear("cape",cloak,gold);
+  [-1,1].forEach(u=>strip(onCape(0,u),onCape(1,u),.012,cpT));
+  for(let i=0;i<10;i++){const u=-1+i*.2;strip(onCape(.98,u),onCape(.98,u+.2),.012,cpT);strip(onCape(.9,u),onCape(.9,u+.2),.005,cpT);
+   const[x,y,z]=onCape(1,u+.1);add(new T.ConeGeometry(.028,.08,4),cpT,x,y-.04,z,cape,Math.PI)}
+  [-.6,-.3,.3,.6].forEach(u=>strip(onCape(.12,u*.7),onCape(.88,u),.007,cpM));
+  {const[x,y,z]=onCape(.36,0,.02);ring(.085,.011,cpT,x,y,z,cape,0);ring(.052,.006,cpT,x,y,z,cape,0);add(new T.OctahedronGeometry(.042),crystal,x,y,z,cape);
+   for(let i=0;i<8;i++){const a=i*Math.PI/4;add(new T.ConeGeometry(.014,.07,4),cpT,x+Math.sin(a)*.12,y+Math.cos(a)*.12,z,cape,0,0,-a)}}
+  for(let i=-3;i<=3;i++)stud(cpT,i*.05,1.73-(9-i*i)*.008,.14,body,.01);
   root.userData={weapon,body,cape,legL,legR,kneeL,kneeR,armL,armR,elbowL,elbowR,cls:p.cls,bow};root.traverse(n=>{if(n.isMesh)n.castShadow=true});return root;
  }
  function heroFigure(p){
@@ -731,7 +772,7 @@ function makeWorld(){
  const tag=()=>{const el=document.createElement("div"),name=document.createElement("div"),bar=document.createElement("div"),fill=document.createElement("i");el.className="tag";bar.className="bar";bar.appendChild(fill);el.appendChild(name);el.appendChild(bar);$("labels").appendChild(el);return{el,name,bar,fill}};
  function add(kind,m,x,z,extra){m.position.set(x,0,z);scene.add(m);const e={kind,m,home:V(x,z),tag:tag(),cd:1,dead:0,on:false,walking:false,...extra};ents.push(e);return e}
  ZONES.forEach((z,zi)=>z.m.forEach((d,i)=>{
-  const f=monster(zi,i),area=zi>3,x=area?d[4]:z.m.length>1?(i-1)*3.4:0,pz=area?d[5]:zz(zi)-(i===1||z.boss?2.8:.8),m=area?areaFoe(f,d[3]):foeModel(f,zi);if(z.boss)m.scale.setScalar(1.5);
+  const f=monster(zi,i),area=zi>3,x=area?d[4]:zi===0?HOMES[i].x:z.m.length>1?(i-1)*3.4:0,pz=area?d[5]:zi===0?HOMES[i].z:zz(zi)-(i===1||z.boss?2.8:.8),m=area?areaFoe(f,d[3]):foeModel(f,zi);if(z.boss)m.scale.setScalar(1.5);
   add("mob",m,x,pz,{f,zi,hp:f.max,aggro:area?f.name==="Marsh Spider"||d[0]==="Bandit Chief":i===1&&!z.boss,high:area&&d[3]!=="man"&&d[3]!=="dragon"?1.6:0,range:f.cls==="melee"||z.boss?2.2:4.5})}));
  [["weapon",4.3,9,{tunic:0x7a3b2a,body:1,hair:2}],["armour",-4.3,9,{tunic:0x2d5c8a,body:1,hair:4}],["potion",-4.3,16,{tunic:0x3f7a52,body:0,hair:3}]].forEach(([k,x,z,look])=>{
   const m=figure("archer",look);m.userData.bow(0,false);m.rotation.y=x>0?-Math.PI/2:Math.PI/2;add("shop",m,x,z,{shop:k})});
@@ -750,12 +791,13 @@ function makeWorld(){
  // one continuous terrain: flat where you can walk, hills around the edge
  const zoneColour=[0x58a83a,0x6d655c,0x4d7f78,0x7a4a3c].map(c=>new T.Color(c)),dirt=new T.Color(0xb98a52);
  // walkable rectangles: [x1,x2,z1,z2] for the main strip, east side and swamp
- const LAND=[[-11.5,11.5,-38,26.5],[10,34,-8,27],[-34,-10,8,30],[-12,12,25,43],[-13,13,-60,-37]];
+ const LAND=[[-11.5,11.5,-38,26.5],[10,34,-8,27],[-34,-10,8,30],[-12,12,25,43],[-13,13,-60,-37],[-31,-10,-27,8],[10,31,-27,-7]];
  const outside=(x,z)=>Math.min(...LAND.map(([a,b,c_,d])=>Math.hypot(Math.max(0,a-x,x-b),Math.max(0,c_-z,z-d))));
  const keepIn=p=>{if(outside(p.x,p.z)===0)return;let best=null,bd=1e9;for(const[a,b,c_,d] of LAND){const x=Math.max(a,Math.min(b,p.x)),z=Math.max(c_,Math.min(d,p.z)),k=Math.hypot(x-p.x,z-p.z);if(k<bd){bd=k;best=[x,z]}}p.x=best[0];p.z=best[1]};
- const PATHS=[[0,16,17,15],[17,15,30,17],[0,22,-15,20],[-15,20,-30,21],[21,16,23,-2],[0,22,-4,27],[-4,27,0,31],[0,-37,-6.5,-49],[0,-37,6.5,-49]];
+ const PATHS=[[0,16,17,15],[17,15,30,17],[0,22,-15,20],[-15,20,-30,21],[21,16,23,-2],[0,22,-4,27],[-4,27,0,31],[0,-37,-6.5,-49],[0,-37,6.5,-49],[0,1,-21,-1],[0,-13,-22,-18],[0,-13,21,-18]];
+ const homeAt=(x,z)=>HOMES.find(q=>Math.hypot(x-q.x,z-q.z)<8);
  const onPath=(x,z)=>Math.min(...PATHS.map(([ax,az,bx,bz])=>{const dx=bx-ax,dz=bz-az,t=Math.max(0,Math.min(1,((x-ax)*dx+(z-az)*dz)/(dx*dx+dz*dz)));return Math.hypot(x-ax-dx*t,z-az-dz*t)}));
- const areaAt=(x,z)=>z<-39?7:x>12?(z>8?4:6):x<-12&&z>6?5:-1;
+ const areaAt=(x,z)=>z<-39?7:x>12&&z>-8?(z>8?4:6):x<-12&&z>6?5:-1;
  const height=(x,z)=>{const out=Math.max(0,outside(x,z)-.7);return Math.min(7,out*.42*(1+noise(x*.6,z*.6)*.45))};
  const land=new T.PlaneGeometry(110,128,170,190);land.rotateX(-Math.PI/2);land.translate(0,0,-16);
  const lp=land.attributes.position,cols=new Float32Array(lp.count*3),c=new T.Color();
@@ -763,6 +805,7 @@ function makeWorld(){
   const t=Math.max(0,Math.min(3,(-z-4)/11)),a=Math.floor(t),b=Math.min(3,a+1),f=clamp((t-a-.35)/.3);
   c.copy(zoneColour[a]).lerp(zoneColour[b],f);
   const ar=areaAt(x,z);if(ar>=0)c.set(ZONES[ar].tint);
+  const hm=homeAt(x,z);if(hm)c.set(hm.tint);
   const path=Math.min(onPath(x,z),x>-12&&x<12?Math.abs(x-Math.sin(z*.22)*1.3):99);
   c.lerp(dirt,Math.max(clamp(1.6-path),clamp(3-Math.hypot(x+2.6,z-3.4)))*.85);
   c.multiplyScalar(1+noise(x*2.3,z*2.1)*.11);cols.set([c.r,c.g,c.b],i*3)}
@@ -795,7 +838,7 @@ function makeWorld(){
  function rock(x,z,col,r){const m=mesh(new T.DodecahedronGeometry(r),col,x,height(x,z)+r*.45,z,scene);m.rotation.set(rand(0,3),rand(0,3),rand(0,3));m.scale.y=rand(.6,1)}
  // groves inside the edges, then a forest up the hills
  for(let n=0,made=0;n<1200&&made<280;n++){const x=rand(-50,50),z=rand(-72,47),far=outside(x,z),ar=areaAt(x,z);
-  if(!clear(x,z)||far>16||(far<.8&&(Math.random()>.12||ZONES.some(q=>q.tint&&q.m.some(d=>Math.hypot(x-d[4],z-d[5])<3)))))continue;made++;
+  if(!clear(x,z)||far>16||(far<.8&&(homeAt(x,z)||Math.random()>.12||ZONES.some(q=>q.tint&&q.m.some(d=>Math.hypot(x-d[4],z-d[5])<3)))))continue;made++;
   const zi=Math.max(0,Math.min(3,Math.round(-z/11)));
   if(ar===7)n%3?rock(x,z,n%2?0x9fbccd:0xd8e8f0,rand(.5,1.5)):pine(x,z,0x6f97a8,rand(.9,1.4));
   else if(ar===5)n%3?dead(x,z):pine(x,z,0x2a4a30,rand(.8,1.2));
@@ -923,6 +966,10 @@ function makeWorld(){
   sun.shadow.mapSize.set(hq?2048:1024,hq?2048:1024);if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null}
   $("gfx").textContent="Graphics: "+(hq?"high":"low");
  }
+ // what makes each new area its own place
+ HOMES.forEach((q,i)=>{for(let n=0;n<11;n++){const a=n/11*Math.PI*2,x=q.x+Math.cos(a)*7,z=q.z+Math.sin(a)*7;if(onPath(x,z)<1.8)continue;
+  if(i===0)rock(x,z,n%2?0x8d8a80:0x6f6c66,rand(.5,1.1));else if(i===1)dead(x,z);else mesh(box(.8,.8,.8),n%2?0x8a5a32:0x6b4426,x,height(x,z)+.4,z,scene).rotation.y=a}});
+
  $("gfx").addEventListener("click",()=>{hq=!hq;picked=true;try{localStorage.setItem("triad-gfx",hq?"high":"low")}catch(e){}quality()});
  function draw(dt,w,h){
   if(w&&sized!==w+"x"+h){sized=w+"x"+h;ren.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix();if(composer){composer.setPixelRatio(ren.getPixelRatio());composer.setSize(w,h)}}
@@ -1287,6 +1334,8 @@ function makeWorld(){
  // the mount
  let mounted=false;const horses=new Map();
  const setMount=on=>{mounted=on;$("mount").textContent=on?"Dismount":"Mount"};
+ // full screen and landscape lock, where the browser allows it
+ ["full","full2"].forEach(id=>$(id).addEventListener("click",async()=>{try{await document.documentElement.requestFullscreen();await screen.orientation.lock("landscape")}catch(e){if(id==="full")msg("Turn your phone sideways.")}}));
  $("mount").addEventListener("click",()=>{if(!P||fallen||pvp)return;if(!mounted){target=null;fishing&&stopFishing()}setMount(!mounted)});
  function horse(){
   const g=new T.Group(),body=group(0,0,0,g),c=0x7a4a2a,dark=0x2a1a12;
@@ -1338,8 +1387,8 @@ function makeWorld(){
    const near=ents.filter(e=>e.kind==="mob"&&!e.dead&&unlocked(e)&&dist(pos,e.m.position)<=reach()+.6).sort((x,y)=>dist(pos,x.m.position)-dist(pos,y.m.position))[0];
    if(near){target=near;engage(near)}
   }
-  {const a=areaAt(pos.x,pos.z),here=a>=0?ZONES[a].n:Math.abs(pos.x)<12&&pos.z>28?"Willow Pond":Math.abs(pos.x)<12&&pos.z>3&&pos.z<27?"Town":"";
-   if(here&&here!==place){place&&msg(here+(a>=0?" · level "+ZONES[a].lv:""));place=here}}
+  {const a=areaAt(pos.x,pos.z),hm=HOMES.find(q=>Math.hypot(pos.x-q.x,pos.z-q.z)<8),here=hm?hm.n:a>=0?ZONES[a].n:Math.abs(pos.x)<12&&pos.z>28?"Willow Pond":Math.abs(pos.x)<12&&pos.z>3&&pos.z<27?"Town":"";
+   if(here&&here!==place){place&&msg(here+(hm?" · level 1":a>=0?" · level "+ZONES[a].lv:""));place=here}}
   cd-=dt;
   if(panel==="shop"&&dist(pos,shopNpc.home)>3.5)openPanel("");
   for(const e of ents){
