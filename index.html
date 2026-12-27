@@ -651,7 +651,7 @@ function makeWorld(){
   "Camp Archer":["hightail",0xf070a8],"Bandit Chief":["drills",0x8a38c8]};
  const TAIL_AT=7164; // the model's ponytail and its band are its last triangles, from here on
  let shortGeo=null;
- function girlHair(mesh,style,colour){
+ function girlHair(mesh,style,colour,cloth){
   if(style!=="ponytail"){
    if(!shortGeo){const{geo}=girlData(),ix=geo.index.array;shortGeo=new T.BufferGeometry();
     for(const[k,v] of Object.entries(geo.attributes))shortGeo.setAttribute(k,v);
@@ -659,11 +659,19 @@ function makeWorld(){
    mesh.geometry=shortGeo}
   // repaint only the reddish-brown hair pixels, keeping their shading
   const c=new T.Color(colour);
-  mesh.material.onBeforeCompile=sh=>{sh.uniforms.hairColour={value:c};sh.fragmentShader="uniform vec3 hairColour;\n"+sh.fragmentShader.replace("#include <map_fragment>",
+  mesh.material.onBeforeCompile=sh=>{sh.uniforms.hairColour={value:c};
+   // shopkeepers also dye her white clothes and denim; one shader serves both, switched by "dress"
+   sh.uniforms.dress={value:cloth?1:0};sh.uniforms.whiteDye={value:new T.Color(cloth?cloth[0]:0)};sh.uniforms.denimDye={value:new T.Color(cloth?cloth[1]:0)};
+   sh.vertexShader="varying float restY;\n"+sh.vertexShader.replace("#include <begin_vertex>","#include <begin_vertex>\nrestY=position.y;");
+   sh.fragmentShader="uniform vec3 hairColour,whiteDye,denimDye;uniform float dress;varying float restY;\n"+sh.fragmentShader.replace("#include <map_fragment>",
    `#include <map_fragment>
    { vec3 t=texture2D(map,vUv).rgb;
      if(t.r>.12&&t.r<.66&&t.g<t.r*.68&&t.b<t.r*.62&&t.r-t.g>.07)
-       diffuseColor.rgb=hairColour*clamp(dot(t,vec3(.3,.59,.11))/.27,.45,1.5); }`)};
+       diffuseColor.rgb=hairColour*clamp(dot(t,vec3(.3,.59,.11))/.27,.45,1.5);
+     else if(dress>.5&&restY<1.9){ // below the face, so her eyes stay as they are
+       float lum=dot(t,vec3(.3,.59,.11)),lo=min(t.r,min(t.g,t.b)),hi=max(t.r,max(t.g,t.b));
+       if(lo>.45&&hi-lo<.09)diffuseColor.rgb=whiteDye*clamp(lum/.75,.4,1.25);
+       else if(t.b>t.r+.04&&t.b>t.g)diffuseColor.rgb=denimDye*clamp(lum/.38,.4,1.4); } }`)};
  }
  // hair pieces, in head space: tapered locks, buns and ties
  function hairStyle(head,style,colour,tie){
@@ -678,6 +686,11 @@ function makeWorld(){
    for(let i=0;i<12;i++){const p=curve.getPointAt(i/12),r=.062-i*.0032,o=ball(r,p.x+(i%2?.018:-.018),p.y,p.z);o.scale.set(1,1.25,.85);o.rotation.z=i%2?.5:-.5}
    const e=curve.getPointAt(1);knot(e.x,e.y,e.z,.028);lock([[e.x,e.y,e.z],[e.x,e.y-.07,e.z],[e.x,e.y-.14,e.z]],.035,.004)};
   const both=fn=>[-1,1].forEach(fn);
+  if(style==="crownbraid"){for(let i=0;i<26;i++){const a=i/26*Math.PI*2,o=ball(.043,Math.sin(a)*.215,.115+Math.cos(a)*.055+(i%2?.012:-.012),Math.cos(a)*.185-.045);o.scale.set(1.15,.9,1.15);o.rotation.y=a+(i%2?.6:-.6)}
+   ball(.11,0,-.09,-.2).scale.set(1.2,.95,.85);knot(0,-.02,-.29,.03);both(q=>lock([[q*.19,.05,.04],[q*.24,-.14,.07],[q*.2,-.34,.11]],.03,.004))}
+  else if(style==="curls"){both(q=>{for(let i=0;i<13;i++){const t=i/12;ball(.078-t*.038,q*(.2+Math.sin(t*9)*.035+t*.02),-.02-t*.4,-.07+Math.cos(t*9)*.045+t*.09)}});
+   for(let i=0;i<7;i++)ball(.075,(i-3)*.055,-.11-(i%2)*.04,-.19)}
+  else
   if(style!=="ponytail")ball(.085,0,-.05,-.155).scale.set(1.25,1.15,.75); // closes the gap where the ponytail was
   if(style==="bob")both(q=>lock([[q*.17,.04,-.04],[q*.23,-.1,-.02],[q*.17,-.23,.03]],.07,.01,.7));
   else if(style==="twintails")both(q=>{knot(q*.21,.08,-.1,.045);lock([[q*.21,.08,-.1],[q*.37,.02,-.13],[q*.4,-.3,-.12],[q*.34,-.68,-.08]],.095,.006)});
@@ -736,6 +749,50 @@ function makeWorld(){
   skin.geometry.boundingSphere=new T.Sphere(new T.Vector3(0,1.1,0),2.6);skin.frustumCulled=true;
   hairStyle(head,style,colour,trimC); // added after the body so its joints stay in the rest pose
   root.userData={weapon,body,legL,legR,kneeL,kneeR,armL,armR,elbowL,elbowR,cls,bow};root.traverse(n=>{if(n.isMesh)n.castShadow=true});return root;
+ }
+ // the two women who run shops: her model in their own work clothes
+ function girlShop(kind){
+  const smith=kind==="armour",root=new T.Group(),body=group(0,0,0,root);
+  const cloth=(c,rough=.85)=>new T.MeshStandardMaterial({color:c,roughness:rough,metalness:.05,side:T.DoubleSide,envMap});
+  const leather=cloth(0x6b3f22,.7),dark=cloth(0x2e2018),brass=shine(0xd9a441),steel=shine(0xaeb8c4);
+  const leg=q=>{const hip=group(q<0?-.147:.141,1.006,-.017,body);return[hip,group(q*.0235,-.389,-.042,hip)]};
+  const[legL,kneeL]=leg(-1),[legR,kneeR]=leg(1);
+  const arm=q=>{const sh=group(q*.204,1.836,-.047,body);return[sh,group(q*.054,-.28,.011,sh)]};
+  const[armL,elbowL]=arm(-1),[armR,elbowR]=arm(1);
+  const head=group(0,2.11,0,body),weapon=group(.058,-.4,.095,elbowR);
+  // a curved sheet down her front: [height, half width, how far forward]
+  const panel=(rows,m)=>{const pts=[],ix=[];rows.forEach(([y,w,z])=>{for(let i=0;i<=6;i++){const k=i/3-1;pts.push(k*w,y,z-k*k*.05)}});
+   for(let r=0;r<rows.length-1;r++)for(let i=0;i<6;i++){const a=r*7+i,b=a+7;ix.push(a,a+1,b,a+1,b+1,b)}
+   const geo=new T.BufferGeometry();geo.setAttribute("position",new T.Float32BufferAttribute(pts,3));geo.setIndex(ix);geo.computeVertexNormals();return part(geo,m,0,0,0,body)};
+  const hoop=(y,x,z,depth,thick,m)=>{const o=part(new T.TorusGeometry(1,thick,8,32),m,0,y,z,body);o.rotation.x=Math.PI/2;o.scale.set(x,depth,.22);return o};
+  const sleeve=(elbow,q)=>{const g=group(0,0,0,elbow);g.quaternion.setFromUnitVectors(new T.Vector3(0,-1,0),new T.Vector3(q*.047,-.334,.074).normalize());return g};
+  if(smith){ // Odette: leather bib apron, work gloves, goggles, a hammer and one steel shoulder
+   panel([[.62,.23,.2],[.95,.21,.2],[1.18,.18,.185],[1.3,.13,.19]],leather);
+   panel([[1.3,.12,.193],[1.42,.11,.2],[1.52,.11,.25],[1.61,.095,.27]],leather);
+   [-1,1].forEach(q=>{part(box(.11,.12,.025),dark,q*.085,1,.2,body);part(orb(.018),brass,q*.08,1.59,.262,body)});
+   hoop(1.29,.235,-.02,.2,.1,dark);part(box(.08,.07,.03),brass,0,1.29,.19,body);
+   const hammer=group(.27,1.22,.03,body);hammer.rotation.z=.18;part(tube(.018,.022,.34),shine(0x7a4a28),0,-.17,0,hammer);part(box(.075,.08,.17),steel,0,-.35,0,hammer);
+   [[elbowL,-1],[elbowR,1]].forEach(([e,q])=>{const g=sleeve(e,q);part(tube(.078,.058,.2),leather,0,-.25,0,g);part(tube(.09,.09,.045),brass,0,-.15,0,g);part(orb(.062),leather,0,-.39,0,g)});
+   const pad=group(-.01,-.1,0,armL);part(dome(.14),steel,-.04,0,0,pad).rotation.z=.45;part(new T.TorusGeometry(.135,.02,6,20),brass,-.04,0,0,pad).rotation.set(Math.PI/2,-.45,0);
+   [-1,1].forEach(q=>{part(new T.TorusGeometry(.05,.017,8,18),brass,q*.062,.135,.165,head).rotation.x=-.45;part(orb(.038),shine(0x6fd6ff),q*.062,.135,.163,head).scale.z=.35});
+  }else{ // Pip: long green skirt, white apron, capelet, flower crown and potion vials
+   const skirt=cloth(0x3f7a52),white=cloth(0xf4efe2),capelet=cloth(0x6a3f8f);
+   part(new T.CylinderGeometry(.24,.43,.76,24,1,true),skirt,0,.9,-.03,body).scale.z=.88;
+   hoop(.53,.43,-.03,.38,.05,brass);
+   panel([[.66,.15,.35],[.8,.145,.32],[.95,.14,.29],[1.07,.132,.262],[1.18,.125,.238],[1.3,.11,.2]],white);
+   hoop(1.29,.235,-.02,.2,.1,leather);
+   part(new T.CylinderGeometry(.09,.31,.2,24,1,true),capelet,0,1.79,-.04,body).scale.z=.75;
+   part(orb(.035),brass,0,1.8,.17,body);
+   [[-.19,0xff4a5a],[-.1,0x4ab8ff],[.19,0x8ee04a]].forEach(([x,col])=>{const z=.19-Math.abs(x)*.45;part(orb(.045),shine(col),x,1.19,z,body);part(tube(.018,.018,.06),white,x,1.245,z,body);part(tube(.022,.022,.022),leather,x,1.28,z,body)});
+   for(let i=0;i<14;i++){const a=i/14*Math.PI*2,x=Math.sin(a)*.215,z=Math.cos(a)*.195-.05,y=.135+Math.cos(a)*.05;
+    part(orb(.022),cloth(i%2?0xffffff:0xff8ac0),x,y,z,head);part(orb(.011),brass,x*1.09,y,z+Math.cos(a)*.018,head);part(orb(.02),skirt,Math.sin(a+.22)*.215,y-.012,Math.cos(a+.22)*.195-.05,head)}
+   part(orb(.07),shine(0xd86bff),0,-.04,.04,weapon);part(tube(.026,.026,.09),white,0,.045,.04,weapon);part(tube(.033,.033,.03),leather,0,.1,.04,weapon);
+  }
+  const style=smith?"crownbraid":"curls",colour=smith?0xb7a0e0:0xff8a5c;
+  const skin=addGirl(root,{body,head,legL,kneeL,legR,kneeR,armL,armR,elbowL,elbowR});
+  girlHair(skin,style,colour,smith?[0x9a4232,0x454b58]:[0xf3e2bc,0x4f8a4a]);
+  hairStyle(head,style,colour,smith?0xd9a441:0x3f7a52);
+  root.userData={weapon,body,legL,legR,kneeL,kneeR,armL,armR,elbowL,elbowR,cls:"archer",bow:null};root.traverse(n=>{if(n.isMesh)n.castShadow=true});return root;
  }
  // a dragon built from tapered limbs: horns, jaws, teeth, scales, claws and ribbed wings
  function dragon(blue){
@@ -877,15 +934,17 @@ function makeWorld(){
   m.userData.bow&&m.userData.bow(0,true);
   const u=m.userData,b=u.body,dt=Math.min(.05,Math.max(0,clock-(u.seen??clock)));u.seen=clock;
   // blend in and out of walking instead of snapping
-  u.gait=(u.gait||0)+((walking?1:0)-(u.gait||0))*Math.min(1,dt*8);u.step=(u.step||0)+dt*(u.dragon?6.5:11)*(u.gait>.02?1:0);
+  u.gait=(u.gait||0)+((walking?1:0)-(u.gait||0))*Math.min(1,dt*8);const v=u.speed,slow=v!==undefined,rate=u.dragon?(slow?Math.min(8,2.5+1.5*v):6.5):slow?Math.max(4,Math.min(8,3.6+1.4*v)):11;
+  if(walking)u.stride=slow?Math.max(.4,Math.min(1,.24+.215*v)):1;
+  const st=u.stride??1;u.step=(u.step||0)+dt*rate*(u.gait>.02?1:0);
   if(u.dragon)return moveDragon(m,u,b);
   b.position.set(0,0,0);b.rotation.set(0,0,0);
   if(u.cape)u.cape.rotation.x=walking?.42+Math.sin(clock*11)*.07:.06+Math.sin(clock*1.7+m.position.x)*.025;
-  if(u.legs){const s=Math.sin(u.step)*.6*u.gait;u.legs.forEach((l,i)=>l.rotation.x=(i%3?-s:s))}
-  else{const g=u.gait,s=Math.sin(u.step)*.75*g;
-   u.legL.rotation.x=s;u.legR.rotation.x=-s;u.kneeL.rotation.x=Math.max(0,-Math.cos(u.step))*1.1*g;u.kneeR.rotation.x=Math.max(0,Math.cos(u.step))*1.1*g;u.elbowL.rotation.x=-.12-.38*g;u.elbowR.rotation.x=-.25-.25*g;u.armL.rotation.set(-s*.8,0,-.12);u.armR.rotation.set(s*.8,0,.12)}
+  if(u.legs){const s=Math.sin(u.step)*.6*u.gait*st;u.legs.forEach((l,i)=>l.rotation.x=(i%3?-s:s))}
+  else{const g=u.gait,s=Math.sin(u.step)*.75*g*st,bend=1.1*g*(.3+.7*st);
+   u.legL.rotation.x=s;u.legR.rotation.x=-s;u.kneeL.rotation.x=Math.max(0,-Math.cos(u.step))*bend;u.kneeR.rotation.x=Math.max(0,Math.cos(u.step))*bend;u.elbowL.rotation.x=-.12-.38*g;u.elbowR.rotation.x=-.25-.25*g;u.armL.rotation.set(-s*.8,0,-.12);u.armR.rotation.set(s*.8,0,.12)}
   b.scale.y=u.hop?1+Math.sin(clock*(walking?10:3)+m.position.x)*.12:1;
-  b.position.y=Math.abs(Math.sin(u.step))*(u.hop?.28:.07)*u.gait+Math.sin(clock*2.2+m.position.x)*.025*(1-u.gait);
+  b.position.y=Math.abs(Math.sin(u.step))*(u.hop?.28:.07*st)*u.gait+Math.sin(clock*2.2+m.position.x)*.025*(1-u.gait);
   const a=acts.get(m);if(!a||a.t<0)return;
   const k=Math.min(1,a.t/.6),p=Math.sin(k*Math.PI);
   if(a.type==="attack"){b.position.z+=p*(u.wings?.9:u.cls==="melee"?.8:.15);
@@ -908,7 +967,7 @@ function makeWorld(){
   const f=monster(zi,i),area=zi>3,x=area?d[4]:zi<4?HOMES[zi*3+i].x:z.m.length>1?(i-1)*3.4:0,pz=area?d[5]:zi<4?HOMES[zi*3+i].z:zz(zi)-(i===1||z.boss?2.8:.8),m=area?areaFoe(f,d[3]):foeModel(f,zi);if(z.boss)m.scale.setScalar(1.5);
   add("mob",m,x,pz,{f,zi,hp:f.max,aggro:area?f.name==="Marsh Spider"||d[0]==="Bandit Chief":i===1&&!z.boss,high:area&&d[3]!=="man"&&d[3]!=="dragon"?1.6:0,range:f.cls==="melee"||z.boss?2.2:4.5})}));
  [["weapon",4.3,9,{tunic:0x7a3b2a,body:1,hair:2}],["armour",-4.3,9,{tunic:0x2d5c8a,body:1,hair:4}],["potion",-4.3,16,{tunic:0x3f7a52,body:0,hair:3}]].forEach(([k,x,z,look])=>{
-  const m=figure("archer",look);m.userData.bow(0,false);m.rotation.y=x>0?-Math.PI/2:Math.PI/2;add("shop",m,x,z,{shop:k})});
+  const m=k==="weapon"?figure("archer",look):girlShop(k);m.userData.bow&&m.userData.bow(0,false);m.rotation.y=x>0?-Math.PI/2:Math.PI/2;add("shop",m,x,z,{shop:k})});
  const well=new T.Group();mesh(cyl(.8,.9,.7,12),0x9a9a92,0,.35,0,well);mesh(cyl(.62,.62,.06,12),0x6fd6ff,0,.72,0,well);
  [-.75,.75].forEach(x=>mesh(cyl(.06,.06,1.7,6),0x6b4a32,x,1.2,0,well));mesh(cone(1.15,.6,4),0x9a3f2f,0,2.3,0,well).rotation.y=Math.PI/4;
  add("well",well,0,20,{});
@@ -1189,6 +1248,25 @@ function makeWorld(){
   const look=p=>p&&p.body+" "+p.hair+JSON.stringify(p.eq),old=look(P);P=clean(h);if(!P)return;
   if(!hero)return sync();if(old!==look(P))redress();shown="";drawPanel();
  }
+ // keep recent server positions on an even timeline
+ function track(e,x,z,dead){
+  if(dead){e.snaps=null;return} // the body stays where it fell
+  const now=performance.now()/1000,s=e.snaps||(e.snaps=[]),last=s[s.length-1];let t=now;
+  if(last){const due=last.t+.15;t=due+(now-due)*.1;
+   if(Math.abs(now-due)>.4||Math.hypot(x-last.x,z-last.z)>4){s.length=0;t=now}}
+  if(!s.length)e.m.position.set(x,0,z);
+  s.push({t,x,z});if(s.length>12)s.shift();
+ }
+ // glide between the two positions around "a moment ago", and report how fast that is
+ function glide(e,dt){
+  const s=e.snaps,u=e.m.userData;if(!s||!s.length)return;
+  const t=performance.now()/1000-.3;while(s.length>2&&s[1].t<=t)s.shift();
+  const a=s[0],b=s[1]||a,span=b.t-a.t,k=span>0?Math.max(0,Math.min(1,(t-a.t)/span)):1,dx=b.x-a.x,dz=b.z-a.z;
+  e.m.position.x=a.x+dx*k;e.m.position.z=a.z+dz*k;
+  const v=span>0&&t>=a.t&&t<b.t?Math.hypot(dx,dz)/span:0;
+  if(v>.15){e.walking=true;u.speed=u.speed===undefined?v:u.speed+(v-u.speed)*Math.min(1,dt*6);turn(e.m,Math.atan2(dx,dz),dt)}
+  else if(e.on&&e.face)turn(e.m,Math.atan2(e.face.x-e.m.position.x,e.face.z-e.m.position.z),dt);
+ }
  function world(d){
   if(!P||!hero)return;
   if(d.hero)take(d.hero);
@@ -1200,7 +1278,7 @@ function makeWorld(){
     if(dead&&!e.dead){act(e.m,"fall");if(target===e)target=null}
     if(!dead&&e.dead){acts.delete(e.m);e.m.position.set(x,0,z)}
    }
-   e.to={x,z};e.hp=hp;e.dead=dead;e.hits=hits;e.swings=swings;e.on=!!foe;e.mine=foe===d.you.peer;
+   track(e,x,z,dead);e.hp=hp;e.dead=dead;e.hits=hits;e.swings=swings;e.on=!!foe;e.mine=foe===d.you.peer;
    const o=others.get(foe);e.face=e.mine?pos:o?o.m.position:null});
   for(const q of room?room.peers():[]){
    const o=others.get(q.peer),s=q.presence;if(!o||!s||!s.p)continue;
@@ -1586,9 +1664,8 @@ function makeWorld(){
   cd-=dt;
   if(panel==="shop"&&dist(pos,shopNpc.home)>3.5)openPanel("");
   for(const e of ents){
-   e.walking=false;if(e.kind!=="mob"||!e.to)continue;
-   if(dist(e.m.position,e.to)>.05){turn(e.m,Math.atan2(e.to.x-e.m.position.x,e.to.z-e.m.position.z),dt);const k=Math.min(1,dt*9);e.m.position.x+=(e.to.x-e.m.position.x)*k;e.m.position.z+=(e.to.z-e.m.position.z)*k;e.walking=true}
-   else if(e.on&&e.face)turn(e.m,Math.atan2(e.face.x-e.m.position.x,e.face.z-e.m.position.z),dt);
+   e.walking=false;if(e.kind!=="mob"||!e.snaps)continue;
+   glide(e,dt);
    // fight back when a monster picks you
    if(auto&&e.mine&&!e.dead&&!target&&!moving&&!fallen)target=e;
   }
