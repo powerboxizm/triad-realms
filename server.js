@@ -38,7 +38,7 @@ async function db(...cmd){
 /* ---------- game rules: read from index.html so client and server always agree ---------- */
 const html=page.toString(),cut_=(a,b)=>{const i=html.indexOf(a),j=html.indexOf(b,i);if(i<0||j<0)throw new Error("index.html is missing game rules");return html.slice(i,j)};
 const G=new Function(cut_("const STATS=","let P=null")+cut_("const need=","function allRivals").replace(/function reward[^\n]*/,"")+
-  ";return{RACE,STATS,CLS,ZONES,HOMES,GEAR,SLOTS,BAG,clean,newHero,fighter,monster,hit,rollItem,itemName,sellPrice,need,fneed,FISH}")();
+  ";return{RACE,CAVE,STATS,CLS,ZONES,HOMES,GEAR,SLOTS,BAG,clean,newHero,fighter,monster,hit,rollItem,itemName,sellPrice,need,fneed,FISH}")();
 
 /* ---------- saves are batched; one queue stops a delete and a save from crossing ---------- */
 const pending=new Map();
@@ -314,7 +314,14 @@ function input(p,d){
   const now=Date.now();if(p.race){d.mounted=true;d.target=-1;d.fishing=false;
     if(now<p.race.go){p.moved=now;return}}
   const fast=!!d.mounted,fromX=p.x,fromZ=p.z;p.budget=Math.min(fast?16:8,p.budget+(fast?12:6)*(now-p.moved)/1000);p.moved=now;
-  const x=num(d.x,-35,35),z=num(d.z,-61,44),far=Math.hypot(x-p.x,z-p.z),k=Math.min(1,p.budget/(far||1));p.budget-=far*k;
+  const x=num(d.x,-35,215),z=num(d.z,-61,44);
+  // the cave: jump between the two sides only from next to a doorway
+  const inside=p.x>150,C=G.CAVE;
+  if((x>150)!==inside){
+    if(!p.mounted&&!p.race&&dist(p,inside?C.exit:C.mouth)<6){const to=inside?C.out:C.in;Object.assign(p,{x:to.x,z:to.z,target:-1,fishing:false})}
+    return;
+  }
+  const far=Math.hypot(x-p.x,z-p.z),k=Math.min(1,p.budget/(far||1));p.budget-=far*k;
   p.x+=(x-p.x)*k;p.z+=(z-p.z)*k;p.ry=num(d.ry,-7,7);
   p.target=Number.isInteger(d.target)?d.target:-1;p.fishing=!!d.fishing;p.mounted=!!d.mounted;
   if(p.race)passGates(p,fromX,fromZ);

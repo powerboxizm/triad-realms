@@ -184,7 +184,9 @@ const ZONES=[{n:"Mossy Road",lv:1,m:[["Mud Golem","melee","armoured"],["Bog Witc
  {n:"Meadow Farm",lv:1,tint:0x9ab83a,m:[["Field Rat","melee","quick","rat",17,13],["Field Rat","melee","quick","rat",20,19],["Wild Boar","melee","brute","boar",26,14],["Wild Boar","melee","brute","boar",30,21],["Scarecrow","mage","even","man",23,23]]},
  {n:"Murkwater Swamp",lv:3,tint:0x3f5a3a,m:[["Bog Slime","mage","armoured","slime",-17,21],["Bog Slime","mage","armoured","slime",-21,14],["Marsh Spider","archer","quick","spider",-25,23],["Marsh Spider","archer","quick","spider",-30,16],["Swamp Lurker","melee","brute","man",-29,26]]},
  {n:"Bandit Camp",lv:6,tint:0xa08a5a,m:[["Cutthroat","melee","quick","man",19,1],["Cutthroat","melee","quick","man",29,2],["Camp Archer","archer","even","man",23,-4],["Bandit Chief","melee","armoured","man",30,-4]]},
- {n:"Frost Roost",lv:20,tint:0x86a6bd,boss:1,m:[["Blue Dragon","mage","even","dragon",-6.5,-51],["Blue Dragon","mage","even","dragon",6.5,-51]]}];
+ {n:"Frost Roost",lv:20,tint:0x86a6bd,boss:1,m:[["Blue Dragon","mage","even","dragon",-6.5,-51],["Blue Dragon","mage","even","dragon",6.5,-51]]},
+ {n:"Ice Dungeon",lv:22,tint:0xbfe2f2,m:[["Frost Slime","mage","armoured","slime",196,-1],["Frost Slime","mage","armoured","slime",204,-4],["Ice Spider","archer","quick","spider",192,-16],["Ice Spider","archer","quick","spider",208,-18],["Frost Wraith","mage","brute","man",194,-26],["Frost Wraith","mage","brute","man",206,-26]]},
+ {n:"Frozen Throne",lv:25,tint:0xbfe2f2,boss:1,m:[["Frost Queen","mage","armoured","man",200,-50]]}];
 // each of these monsters has its own area
 const HOMES=[{n:"Golem Quarry",x:-21,z:-1,tint:0x8a8578},{n:"Witch's Hollow",x:-22,z:-18,tint:0x4e5a3c},{n:"Bandit's Rest",x:21,z:-18,tint:0xa58f5c},{n:"Wolf Den",x:22,z:-31,tint:0x6d655c},{n:"Hunter's Glade",x:8,z:-10,tint:0x5c7a4a},{n:"Ember Pit",x:-8,z:-12,tint:0x7a4a38},{n:"Knight's Grave",x:-22,z:-31,tint:0x4d7f78},{n:"Tide Pool",x:-7,z:-27,tint:0x3f7f8c},{n:"Ghoul Wreck",x:9,z:-27,tint:0x56665a},{n:"Dragon's Nest",x:0,z:-40,tint:0x7a4a3c}];
 // the race road: a loop round the edge of the map. The server reads this too, so both agree on it
@@ -200,6 +202,7 @@ const RACE=(()=>{
  const near=(x,z)=>Math.min(...line.map(p=>Math.hypot(p.x-x,p.z-z)));
  return{line,gates,near,length,half:1.6,reach:4.5};
 })();
+const CAVE={mouth:{x:0,z:-59.3},out:{x:0,z:-57.3},in:{x:200,z:17},exit:{x:200,z:21.2}};
 const GEAR={weapon:{n:"Weapon",d:"+4 attack per tier",c:60},armor:{n:"Armour",d:"+3 Defence per tier",c:50},shield:{n:"Ward charm",d:"+3 Block per tier",c:40}};
 const $=id=>document.getElementById(id),rnd=n=>Math.floor(Math.random()*n);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
@@ -924,10 +927,10 @@ function makeWorld(){
    if(!rat)g.scale.setScalar(1.3)}
   g.userData={body,legs,cls,hop:shape==="slime"};g.traverse(n=>{if(n.isMesh)n.castShadow=true});return g;
  }
- const areaLook={"Scarecrow":[0xb58a3a,0x6b4426,0xe0c27a],"Swamp Lurker":[0x3f6a3a,0x2a3f28,0x7fa06a],"Cutthroat":[0x6a2f2a,0x2f3035],"Camp Archer":[0x5a4a2a,0x8a2f2a],"Bandit Chief":[0x2a2a33,0xc9a23a]};
+ const areaLook={"Scarecrow":[0xb58a3a,0x6b4426,0xe0c27a],"Swamp Lurker":[0x3f6a3a,0x2a3f28,0x7fa06a],"Cutthroat":[0x6a2f2a,0x2f3035],"Camp Archer":[0x5a4a2a,0x8a2f2a],"Bandit Chief":[0x2a2a33,0xc9a23a],"Frost Wraith":[0x6fb8e0,0xe8f8ff],"Frost Queen":[0x2b3f8c,0xbff4ff]};
  function areaFoe(f,shape){
   if(shape==="dragon")return dragon(true);
-  if(shape!=="man")return beast(shape,f.cls);
+  if(shape!=="man"){const m=beast(shape,f.cls);if(/Frost|Ice/.test(f.name))m.traverse(n=>{if(n.isMesh&&n.material.type!=="MeshBasicMaterial"){n.material=n.material.clone();n.material.color.lerp(new T.Color(0x9fe0ff),.7)}});return m}
   const[tunic,trim]=areaLook[f.name],m=girlFoe(f.name,f.cls,tunic,trim);
   if(f.name==="Bandit Chief")m.scale.setScalar(1.3);return m}
  const zoneLook=[[0x7d6a4f,0x8f7a5c],[0x4b4f57,0xc9622f],[0x2f5d63,0xa7c4c2],[0x444444,0x8f2f28]];
@@ -1029,13 +1032,14 @@ function makeWorld(){
  // one continuous terrain: flat where you can walk, hills around the edge
  const zoneColour=[0x58a83a,0x6d655c,0x4d7f78,0x7a4a3c].map(c=>new T.Color(c)),dirt=new T.Color(0xb98a52);
  // walkable rectangles: [x1,x2,z1,z2] for the main strip, east side and swamp
- const LAND=[[-11.5,11.5,-38,26.5],[10,34,-8,27],[-34,-10,8,30],[-12,12,25,43],[-13,13,-60,-37],[-31,31,-46,8]];
+ const LAND=[[-11.5,11.5,-38,26.5],[10,34,-8,27],[-34,-10,8,30],[-12,12,25,43],[-13,13,-60,-37],[-31,31,-46,8],
+  [192,208,4,23],[197,203,-10,6],[188,212,-30,-9],[197,203,-40,-29],[190,210,-56,-39]];
  const outside=(x,z)=>Math.min(...LAND.map(([a,b,c_,d])=>Math.hypot(Math.max(0,a-x,x-b),Math.max(0,c_-z,z-d))));
  const keepIn=p=>{if(outside(p.x,p.z)===0)return;let best=null,bd=1e9;for(const[a,b,c_,d] of LAND){const x=Math.max(a,Math.min(b,p.x)),z=Math.max(c_,Math.min(d,p.z)),k=Math.hypot(x-p.x,z-p.z);if(k<bd){bd=k;best=[x,z]}}p.x=best[0];p.z=best[1]};
  const PATHS=[]; // no roads
  const homeAt=(x,z)=>HOMES.find(q=>Math.hypot(x-q.x,z-q.z)<8);
  const onPath=(x,z)=>Math.min(...PATHS.map(([ax,az,bx,bz])=>{const dx=bx-ax,dz=bz-az,t=Math.max(0,Math.min(1,((x-ax)*dx+(z-az)*dz)/(dx*dx+dz*dz)));return Math.hypot(x-ax-dx*t,z-az-dz*t)}));
- const areaAt=(x,z)=>z<-39?7:x>12&&z>-8?(z>8?4:6):x<-12&&z>6?5:-1;
+ const areaAt=(x,z)=>x>150?(z<-34?9:8):z<-39?7:x>12&&z>-8?(z>8?4:6):x<-12&&z>6?5:-1;
  const height=(x,z)=>{const out=Math.max(0,outside(x,z)-.7);return Math.min(7,out*.42*(1+noise(x*.6,z*.6)*.45))};
  const land=new T.PlaneGeometry(110,128,170,190);land.rotateX(-Math.PI/2);land.translate(0,0,-16);
  const lp=land.attributes.position,cols=new Float32Array(lp.count*3),c=new T.Color();
@@ -1050,7 +1054,7 @@ function makeWorld(){
  land.setAttribute("color",new T.BufferAttribute(cols,3));land.computeVertexNormals();
  const terrain=new T.Mesh(land,new T.MeshLambertMaterial({vertexColors:true,map:paint(256,speckle("#e4e4e4",5200,["#ffffff","#c4c4c4","#ededed","#b4b4b4"],2,5),26)}));terrain.receiveShadow=true;scene.add(terrain);
  const floors=[terrain];
- const clear=(x,z)=>RACE.near(x,z)>2.2&&Math.hypot(x-ARENA.x,z)>4.2&&Math.hypot(x-POND.x,z-POND.z)>5.3&&onPath(x,z)>1.4&&!(z>3&&z<27&&Math.abs(x)<10.2);
+ const clear=(x,z)=>Math.hypot(x-CAVE.mouth.x,z+62)>6&&RACE.near(x,z)>2.2&&Math.hypot(x-ARENA.x,z)>4.2&&Math.hypot(x-POND.x,z-POND.z)>5.3&&onPath(x,z)>1.4&&!(z>3&&z<27&&Math.abs(x)<10.2);
 
  // swaying grass and flowers, drawn in two batches
  const dummy=new T.Object3D(),uniform={time:{value:0}};
@@ -1288,7 +1292,36 @@ function makeWorld(){
  }
  // a few low stones mark out each area
  HOMES.forEach(q=>{for(let n=0;n<6;n++){const a=n/6*Math.PI*2+.4;rock(q.x+Math.cos(a)*6,q.z+Math.sin(a)*6,q.tint,rand(.25,.5))}});
+ // cave mouth behind the dragons, and the ice dungeon it leads to
+ const solid=(geo,c,x,y,z,sx=1,sy=1,sz=1)=>{const m=mesh(geo,c,x,y,z,scene);m.scale.set(sx,sy,sz);m.userData.still=1;return m};
+ const glowMesh=(geo,c,x,y,z)=>{const m=new T.Mesh(geo,new T.MeshBasicMaterial({color:c}));m.position.set(x,y,z);scene.add(m);return m};
+ const stone=new T.DodecahedronGeometry(1),spire=new T.ConeGeometry(.3,1.6,6);
+ for(let i=0;i<=8;i++){const a=i/8*Math.PI;solid(stone,i%2?0x7f96a8:0x9fb6c6,Math.cos(a)*2.3,Math.sin(a)*2.3+.2,-60.2,.85,.85,.9)}
+ [[-3.4,1,-61,2],[3.4,1,-61,2],[0,2.4,-62.6,2.9],[-2,.8,-63,2],[2,.8,-63,2]].forEach(([x,y,z,r])=>solid(stone,0x6f8597,x,y,z,r,r,r));
+ glowMesh(new T.CircleGeometry(1.9,20),0x0b2238,0,.4,-60.5);
+ [-1.6,1.6].forEach(x=>glowMesh(spire,0x9fe8ff,x,.8,-59.4));
+ // ice floors, walls and crystals
+ LAND.filter(r=>r[0]>150).forEach(([a,b,c_,d],i)=>{const f=new T.Mesh(new T.PlaneGeometry(b-a,d-c_),new T.MeshLambertMaterial({color:0xbfdcec}));
+  f.rotation.x=-Math.PI/2;f.position.set((a+b)/2,i*.002,(c_+d)/2);f.receiveShadow=true;scene.add(f);floors.push(f)});
+ for(let x=186;x<=214;x+=1.5)for(let z=-58;z<=25;z+=1.5){const o=outside(x,z);if(o>.3&&o<1.9)solid(stone,[0x8fc6e4,0xa9dcf2,0x6ea8cc][Math.abs(Math.round(x+z))%3],x,.5,z,.95,rand(.9,2),.95)}
+ [[193,6],[207,6],[189,-11],[211,-11],[189,-28],[211,-28],[191,-41],[209,-41],[191,-54],[209,-54],[197,-55],[203,-55]].forEach(([x,z])=>{glowMesh(spire,0x9ff0ff,x,.8,z);glowMesh(spire,0xd8fbff,x+.4,.55,z+.3).scale.setScalar(.65)});
+ const exitRing=glowMesh(new T.TorusGeometry(1.1,.14,8,24),0xffe27a,CAVE.exit.x,1.1,CAVE.exit.z+.6);
  compactScenery();
+ const cover=document.createElement("div");cover.hidden=true;
+ cover.style.cssText="position:fixed;inset:0;z-index:50;display:grid;place-items:center;background:#08192b;color:#bfefff;font:700 24px sans-serif";document.body.appendChild(cover);
+ let warped=0;
+ function warp(to,text){
+  pos=V(to.x,to.z);dest=target=null;warped=performance.now();
+  cover.textContent=text;cover.style.display="grid";cover.hidden=false;setTimeout(()=>{cover.style.display="none";cover.hidden=true},900);
+ }
+ cover.style.display="none";
+ function caveFrame(){
+  const inside=pos.x>150,colour=inside?0x16324a:0xcfe6ee;
+  scene.fog.color.set(colour);scene.background.set(colour);sky.visible=!inside;
+  if(mounted||race||fallen||performance.now()-warped<1500)return;
+  if(!inside&&dist(pos,CAVE.mouth)<1.2)warp(CAVE.in,"Entering the Ice Dungeon…");
+  else if(inside&&dist(pos,CAVE.exit)<1.4)warp(CAVE.out,"Leaving the Ice Dungeon…");
+ }
 
  $("gfx").addEventListener("click",()=>{hq=!hq;picked=true;try{localStorage.setItem("triad-gfx",hq?"high":"low")}catch(e){}quality()});
  function draw(dt,w,h){
@@ -1423,7 +1456,7 @@ function makeWorld(){
   if(y.swing!==swings){swings=y.swing;act(hero,"attack")}
   if(y.fallen&&!fallen){fallen=2;dest=target=null;act(hero,"fall")}
   else if(!fallen&&y.hp<hp-.5){act(hero,"hurt",.3);pop(pos,"-"+Math.round(hp-y.hp),true)}
-  hp=y.hp;raceSync(y);if(dist(pos,y)>(mounted?8:4))pos=V(y.x,y.z);
+  hp=y.hp;raceSync(y);if(dist(pos,y)>(mounted?8:4)&&((y.x>150)===(pos.x>150)||performance.now()-warped>2500))pos=V(y.x,y.z);
   y.msg&&msg(y.msg,4);
  }
  function online(r){
@@ -1441,8 +1474,8 @@ function makeWorld(){
   for(const q of room.peers()){if(q.sameTab||q.kind!=="viewer")continue;const d=q.presence,h=d&&clean(d.p);if(!h)continue;seen.add(q.peer);
    let o=others.get(q.peer);const look=h.cls+h.body+h.hair+JSON.stringify(h.eq);
    if(o&&o.look!==look){drop(o);o=null}
-   if(!o){const m=heroFigure(h);o={peer:q.peer,m,look,tag:tag(),swing:d.swing,say:"",sayFor:0,to:V(num(d.x,-35,35),num(d.z,-61,44))};o.tag.el.className="tag rival";m.position.copy(o.to);scene.add(m);others.set(q.peer,o)}
-   o.p=h;o.hp=d.hp;o.fishing=!!d.fishing;o.mounted=!!d.mounted;o.to=V(num(d.x,-35,35),num(d.z,-61,44));o.ry=num(d.ry,-7,7);
+   if(!o){const m=heroFigure(h);o={peer:q.peer,m,look,tag:tag(),swing:d.swing,say:"",sayFor:0,to:V(num(d.x,-35,215),num(d.z,-61,44))};o.tag.el.className="tag rival";m.position.copy(o.to);scene.add(m);others.set(q.peer,o)}
+   o.p=h;o.hp=d.hp;o.fishing=!!d.fishing;o.mounted=!!d.mounted;o.to=V(num(d.x,-35,215),num(d.z,-61,44));o.ry=num(d.ry,-7,7);
    if(o.swing!==d.swing){o.swing=d.swing;act(o.m,"attack")}
   }
   others.forEach(o=>seen.has(o.peer)||drop(o));
@@ -1856,7 +1889,7 @@ function makeWorld(){
  let mapWait=0;
  function minimap(dt){
   if((mapWait-=dt)>0)return;mapWait=.1;const g=$("map").getContext&&$("map").getContext("2d");if(!g)return;
-  const k=6;g.setTransform(1,0,0,1,0,0);g.fillStyle="#4c8a34";g.fillRect(0,0,208,208);g.translate(104,104);g.rotate(yaw);g.scale(k,k);g.translate(-pos.x,-pos.z);
+  const k=6;g.setTransform(1,0,0,1,0,0);g.fillStyle=pos.x>150?"#7fb4d2":"#4c8a34";g.fillRect(0,0,208,208);g.translate(104,104);g.rotate(yaw);g.scale(k,k);g.translate(-pos.x,-pos.z);
   g.strokeStyle="#4a4d55";g.lineWidth=RACE.half*2;g.lineJoin="round";g.beginPath();RACE.line.forEach((p,i)=>i?g.lineTo(p.x,p.z):g.moveTo(p.x,p.z));g.closePath();g.stroke();
   g.strokeStyle="#c9ad7c";g.lineWidth=1.6;PATHS.forEach(([a,b,c_,d])=>{g.beginPath();g.moveTo(a,b);g.lineTo(c_,d);g.stroke()});g.fillStyle="#c9ad7c";g.beginPath();g.arc(0,20,3.4,0,7);g.fill();g.beginPath();g.arc(ARENA.x,ARENA.z,3.6,0,7);g.fill();
   g.fillStyle="#2f9fc4";g.beginPath();g.arc(POND.x,POND.z,POND.r,0,7);g.fill();
@@ -1899,7 +1932,7 @@ function makeWorld(){
   const w=viewW=ren.domElement.clientWidth,h=viewH=ren.domElement.clientHeight;
   selfRing.position.set(pos.x,.05,pos.z);selfRing.rotation.y+=dt;foeRing.visible=!!(target&&!target.dead&&target.kind!=="shop"&&target.kind!=="well"&&target.kind!=="fish");if(foeRing.visible)foeRing.position.set(target.m.position.x,.05,target.m.position.z);
   {const flat_=Math.cos(pitch)*zoom;cam.position.set(pos.x+Math.sin(yaw)*flat_,1.2+Math.sin(pitch)*zoom,pos.z+Math.cos(yaw)*flat_);cam.lookAt(pos.x,1.2,pos.z);}cam.updateMatrixWorld();
-  ambience();netFrame(dt);raceFrame(dt);draw(dt,w,h);labels();hud();minimap(dt);
+  ambience();caveFrame();netFrame(dt);raceFrame(dt);draw(dt,w,h);labels();hud();minimap(dt);
  }
  const shot=mesh(new T.OctahedronGeometry(.16),0xffe08a,0,0,0,scene);shot.visible=false;
  requestAnimationFrame(frame);
