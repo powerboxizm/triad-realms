@@ -38,7 +38,7 @@ async function db(...cmd){
 /* ---------- game rules: read from index.html so client and server always agree ---------- */
 const html=page.toString(),cut_=(a,b)=>{const i=html.indexOf(a),j=html.indexOf(b,i);if(i<0||j<0)throw new Error("index.html is missing game rules");return html.slice(i,j)};
 const G=new Function(cut_("const STATS=","let P=null")+cut_("const need=","function allRivals").replace(/function reward[^\n]*/,"")+
-  ";return{STATS,CLS,ZONES,HOMES,GEAR,SLOTS,BAG,clean,newHero,fighter,monster,hit,rollItem,itemName,sellPrice,need,fneed,FISH}")();
+  ";return{RACE,STATS,CLS,ZONES,HOMES,GEAR,SLOTS,BAG,clean,newHero,fighter,monster,hit,rollItem,itemName,sellPrice,need,fneed,FISH}")();
 
 /* ---------- saves are batched; one queue stops a delete and a save from crossing ---------- */
 const pending=new Map();
@@ -141,9 +141,9 @@ function action(h,a,v){
   else if(a==="stat"){if(h.points&&G.STATS.includes(v)){h.points--;h.stats[v]++}}
   else if(a==="buy"&&v==="potion"){if(h.gold>=25&&h.potions<99){h.gold-=25;h.potions++}}
   else if(a==="buy"&&Object.hasOwn(G.GEAR,v)){const c=G.GEAR[v].c*(h.gear[v]+1)**2;if(h.gold>=c&&h.gear[v]<10){h.gold-=c;h.gear[v]++}}
-  else if(a==="wear"){const i=h.bag[v];if(!i||(i.s==="weapon"&&i.c!==h.cls))return;const old=h.eq[i.s];h.eq[i.s]=i;old?h.bag.splice(v,1,old):h.bag.splice(v,1);return"Equipped "+G.itemName(i)+"."}
+  else if(a==="wear"){const i=Number.isInteger(v)&&h.bag[v];if(!i||(i.s==="weapon"&&i.c!==h.cls))return;const old=h.eq[i.s];h.eq[i.s]=i;old?h.bag.splice(v,1,old):h.bag.splice(v,1);return"Equipped "+G.itemName(i)+"."}
   else if(a==="unequip"){const i=Object.hasOwn(h.eq,v)&&h.eq[v];if(!i)return;if(h.bag.length>=G.BAG)return"Your bag is full.";delete h.eq[v];h.bag.push(i)}
-  else if(a==="sell"){const i=h.bag[v];if(i){h.gold+=G.sellPrice(i);h.bag.splice(v,1)}}
+  else if(a==="sell"){const i=Number.isInteger(v)&&h.bag[v];if(i){h.gold+=G.sellPrice(i);h.bag.splice(v,1)}}
 }
 
 async function act(req,res){
@@ -153,6 +153,7 @@ async function act(req,res){
   if(a==="create"){
     if(!box.hero&&Object.hasOwn(G.CLS,v)){box.hero=G.newHero(String(name||"Hero"),v);changed(user,box.hero);if(p)spawn(p)}
   }else if(a==="reset"){
+    if(p)forfeit(p,"quit");
     box.hero=null;pending.delete(user);
     await inTurn(async()=>{await db("DEL","hero:"+user);await db("SREM","heroes",user)});
     return reply(res,200);
@@ -173,6 +174,56 @@ G.ZONES.forEach((z,zi)=>z.m.forEach((d,i)=>{
     aggro:area?f.name==="Marsh Spider"||d[0]==="Bandit Chief":i===1&&!z.boss,range:f.cls==="melee"||z.boss?2.2:4.5});
 }));
 const allowed=(h,m)=>h.level>=G.ZONES[m.zi].lv-1;
+/* ---------- motorcycle races: two riders, one lap, the server decides ---------- */
+const tell=(p,data)=>{if(players.has(p.token))write(p,event({type:"msg",topic:"race",data}))};
+const byPeer=id=>[...players.values()].find(p=>p.peer===id);
+const free=p=>p&&p.box.hero&&!p.fallen&&!p.race;
+function startRace(a,b){
+  const s=G.RACE.gates[0],go=Date.now()+4000;
+  [[a,b,-.8],[b,a,.8]].forEach(([p,foe,lane])=>{
+    Object.assign(p,{x:s.x-s.dx*1.8-s.dz*lane,z:s.z-s.dz*1.8+s.dx*lane,ry:Math.atan2(s.dx,s.dz),mounted:true,fishing:false,target:-1,asked:null,race:{foe,go,gate:1}});
+  });
+}
+// winner and loser hear different things; with no winner the race is simply called off
+function endRace(p,winner,quitter){
+  const r=p.race;if(!r)return;
+  const time=winner&&!quitter?(Date.now()-r.go)/1000:0;
+  for(const q of[p,r.foe]){
+    q.race=null;
+    const text=!winner?"Race called off.":quitter?(q===winner?"You win: "+quitter.name+" "+quitter.why+".":"Race over."):q===winner?"You win the race!":winner.box.hero.name+" wins the race.";
+    tell(q,{type:"result",text,time});
+  }
+}
+function forfeit(p,why){
+  const r=p.race;if(r)endRace(p,r.foe,{name:p.box.hero?p.box.hero.name:"your opponent",why});
+}
+function raceMessage(p,d){
+  if(d.type==="quit")return forfeit(p,"quit");
+  const q=byPeer(d.to);
+  if(!q||q===p||!p.box.hero)return;
+  if(d.type==="invite"){
+    if(!free(p))return;
+    if(!free(q))return tell(p,{type:"note",text:"They can't race right now."});
+    p.asked={to:q.peer,until:Date.now()+20000};
+    tell(q,{type:"invite",from:p.peer,name:p.box.hero.name});
+    tell(p,{type:"note",text:"Challenge sent to "+q.box.hero.name+"."});
+  }else if(q.asked&&q.asked.to===p.peer&&q.asked.until>Date.now()){
+    if(d.type==="accept"&&free(p)&&free(q))startRace(q,p);
+    else{q.asked=null;tell(q,{type:"note",text:p.box.hero.name+" can't race right now."})}
+  }else if(d.type==="accept")tell(p,{type:"note",text:"That challenge has expired."});
+}
+// checkpoints count only in order, measured along the ground just covered
+function passGates(p,fromX,fromZ){
+  const r=p.race,gates=G.RACE.gates,dx=p.x-fromX,dz=p.z-fromZ,len=dx*dx+dz*dz;
+  while(r.gate<=gates.length){
+    const g=gates[r.gate%gates.length],t=len?Math.max(0,Math.min(1,((g.x-fromX)*dx+(g.z-fromZ)*dz)/len)):0;
+    if(Math.hypot(fromX+dx*t-g.x,fromZ+dz*t-g.z)>G.RACE.reach)return;
+    r.gate++;
+  }
+  endRace(p,p);
+}
+const raceState=p=>{const r=p.race;if(!r)return;const left=(r.go-Date.now())/1000;
+  return{left:Math.max(0,Math.round(left*100)/100),t:Math.max(0,-Math.round(left*10)/10),gate:r.gate,total:G.RACE.gates.length,foeGate:r.foe.race?r.foe.race.gate:0}};
 function spawn(p){Object.assign(p,{x:0,z:12,target:-1,fishing:false,mounted:false,hp:p.box.hero?G.fighter(p.box.hero).max:1,dirty:true})}
 const calm=m=>{m.foe=null;m.hp=m.f.max;m.by.clear()};
 
@@ -192,6 +243,7 @@ function kill(m){
 
 function tick(dt){
   const live=[...players.values()].filter(p=>p.box.hero);
+  for(const p of live)if(p.race&&Date.now()-p.race.go>300000)endRace(p,null);
   for(const p of live){
     const h=p.box.hero,f=G.fighter(h);
     p.cd-=dt;p.hp=Math.min(p.hp,f.max);
@@ -214,10 +266,10 @@ function tick(dt){
   for(const m of mobs){
     if(m.dead){m.dead=Math.max(0,m.dead-dt);continue}
     m.cd-=dt;
-    if(!m.foe&&m.aggro){const p=live.find(p=>!p.fallen&&allowed(p.box.hero,m)&&dist(p,m)<3.6);if(p){m.foe=p;m.cd=1}}
+    if(!m.foe&&m.aggro){const p=live.find(p=>!p.fallen&&!p.race&&allowed(p.box.hero,m)&&dist(p,m)<3.6);if(p){m.foe=p;m.cd=1}}
     let p=m.foe;
-    if(p&&(!players.has(p.token)||!p.box.hero||p.fallen||dist(p,m.home)>9)){
-      p=m.foe=[...m.by].find(q=>players.has(q.token)&&q.box.hero&&!q.fallen&&dist(q,m.home)<=9)||null;
+    if(p&&(!players.has(p.token)||!p.box.hero||p.fallen||p.race||dist(p,m.home)>9)){
+      p=m.foe=[...m.by].find(q=>players.has(q.token)&&q.box.hero&&!q.fallen&&!q.race&&dist(q,m.home)<=9)||null;
       if(!p)calm(m);
     }
     // Monsters with their own area stroll around their area between fights
@@ -249,7 +301,7 @@ setInterval(()=>{
   for(const p of players.values()){
     write(p,event({type:"state",peers}));
     write(p,event({type:"msg",topic:"world",data:{mobs:list,hero:p.dirty?p.box.hero:undefined,
-      you:{peer:p.peer,x:r2(p.x),z:r2(p.z),hp:p.hp,swing:p.swing,fallen:p.fallen>0,msg:p.note}}}));
+      you:{peer:p.peer,x:r2(p.x),z:r2(p.z),hp:p.hp,swing:p.swing,fallen:p.fallen>0,msg:p.note,race:raceState(p)}}}));
     p.dirty=false;p.note=undefined;
   }
 },150);
@@ -259,28 +311,32 @@ const num=(v,lo,hi)=>Math.min(hi,Math.max(lo,Number(v)||0));
 function input(p,d){
   if(!p.box.hero||p.fallen)return;
   // movement is capped at walking speed, so nobody can teleport
-  const now=Date.now();const fast=!!d.mounted;p.budget=Math.min(fast?16:8,p.budget+(fast?12:6)*(now-p.moved)/1000);p.moved=now;
+  const now=Date.now();if(p.race){d.mounted=true;d.target=-1;d.fishing=false;
+    if(now<p.race.go){p.moved=now;return}}
+  const fast=!!d.mounted,fromX=p.x,fromZ=p.z;p.budget=Math.min(fast?16:8,p.budget+(fast?12:6)*(now-p.moved)/1000);p.moved=now;
   const x=num(d.x,-35,35),z=num(d.z,-61,44),far=Math.hypot(x-p.x,z-p.z),k=Math.min(1,p.budget/(far||1));p.budget-=far*k;
   p.x+=(x-p.x)*k;p.z+=(z-p.z)*k;p.ry=num(d.ry,-7,7);
   p.target=Number.isInteger(d.target)?d.target:-1;p.fishing=!!d.fishing;p.mounted=!!d.mounted;
+  if(p.race)passGates(p,fromX,fromZ);
 }
 
 async function events(req,res){
   const user=await who(req);if(!user)return reply(res,401);
   const box=await heroOf(user);
   const old=find(user);
-  if(old){write(old,event({type:"kick"}));old.res.end();players.delete(old.token)} // a stale or second window gives way
+  if(old){forfeit(old,"left");write(old,event({type:"kick"}));old.res.end();players.delete(old.token)} // a stale or second window gives way
   if(players.size>=MAX_PLAYERS)return reply(res,503,{error:"The realm is full."});
   res.writeHead(200,{"content-type":"text/event-stream","cache-control":"no-cache","x-accel-buffering":"no"});
   const p={user,box,token:crypto.randomUUID(),peer:crypto.randomBytes(8).toString("hex"),res,sent:0,chats:0,cd:1,swing:0,fallen:0,ry:0,moved:Date.now(),budget:8};
   spawn(p);players.set(p.token,p);write(p,event({type:"welcome",peer:p.peer,token:p.token}));
-  req.on("close",()=>players.delete(p.token));
+  req.on("close",()=>{forfeit(p,"left");players.delete(p.token)});
 }
 
 async function send(req,res){
   const m=await readBody(req),p=players.get(m.token);
   if(!p||p.user!==await who(req)||++p.sent>400)return reply(res,403);
   if(m.presence)input(p,m.presence);
+  else if(m.topic==="race")raceMessage(p,m.data||{});
   else if(m.topic==="chat"){
     if(++p.chats>8)return reply(res,429);
     all({type:"msg",topic:"chat",peer:p.peer,data:{text:String(m.data?.text||"").slice(0,80)}});
