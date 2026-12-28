@@ -171,7 +171,7 @@ const mobs=[];
 G.ZONES.forEach((z,zi)=>z.m.forEach((d,i)=>{
   const f=G.monster(zi,i),area=zi>3,x=area?d[4]:zi<4?G.HOMES[zi*3+i].x:z.m.length>1?(i-1)*3.4:0,pz=area?d[5]:zi<4?G.HOMES[zi*3+i].z:-zi*11-(i===1||z.boss?2.8:.8);
   mobs.push({f,zi,x,z:pz,home:{x,z:pz},hp:f.max,dead:0,rest:0,wp:null,cd:1,foe:null,by:new Set(),hits:0,swings:0,
-    aggro:area?f.name==="Marsh Spider"||d[0]==="Bandit Chief":i===1&&!z.boss,range:f.cls==="melee"||z.boss?2.2:4.5});
+    aggro:area?f.name==="Marsh Spider"||d[0]==="Bandit Chief":i===1&&!z.boss,range:/Dragon/.test(f.name)?5:f.cls==="melee"||z.boss?2.2:4.5});
 }));
 const allowed=(h,m)=>h.level>=G.ZONES[m.zi].lv-1;
 /* ---------- motorcycle races: two riders, one lap, the server decides ---------- */
@@ -249,7 +249,7 @@ function tick(dt){
     p.cd-=dt;p.hp=Math.min(p.hp,f.max);
     if(p.fallen){p.fallen=Math.max(0,p.fallen-dt);if(!p.fallen)spawn(p);continue}
     const m=mobs[p.target];
-    if(m&&!p.mounted&&!m.dead&&allowed(h,m)&&dist(p,m)<=(h.cls==="melee"?2:5)+.6){
+    if(m&&!p.mounted&&!m.dead&&allowed(h,m)&&dist(p,m)<=(h.cls==="melee"?2:5)+(/Dragon/.test(m.f.name)?3:0)+.6){
       if(!m.foe){m.foe=p;m.cd=1}
       if(p.cd<=0){const r=G.hit(f,m.f);p.cd=f.every;p.swing++;m.hits++;m.hp-=r.dmg;m.by.add(p);if(m.hp<=0)kill(m)}
     }

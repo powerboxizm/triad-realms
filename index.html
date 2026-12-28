@@ -296,6 +296,30 @@ function makeWorld(){
  const mesh=(geo,c,x=0,y=0,z=0,par)=>{const m=new T.Mesh(geo,mat(c));m.position.set(x,y,z);par&&par.add(m);return m};
  const box=(a,b,c)=>new T.BoxGeometry(a,b,c),cyl=(a,b,h,n=10)=>new T.CylinderGeometry(a,b,h,n),ball=(r,n=12)=>new T.SphereGeometry(r,n,n),cone=(r,h,n=10)=>new T.ConeGeometry(r,h,n);
  const group=(x,y,z,par)=>{const g=new T.Group();g.position.set(x,y,z);par&&par.add(g);return g};
+ // join many small meshes into one, so the phone gets far fewer draw calls
+ function joinMeshes(list,into){
+  const pos_=[],nor=[],uv=[];
+  for(const [m,matrix] of list){const g=m.geometry.index?m.geometry.toNonIndexed():m.geometry.clone();g.applyMatrix4(matrix);
+   const p=g.attributes.position.array,n=g.attributes.normal.array,u=g.attributes.uv;
+   for(let i=0;i<p.length;i++){pos_.push(p[i]);nor.push(n[i])}
+   for(let i=0;i<p.length/3;i++)uv.push(u?u.getX(i):0,u?u.getY(i):0);g.dispose()}
+  const geo=new T.BufferGeometry();
+  [["position",pos_,3],["normal",nor,3],["uv",uv,2]].forEach(([k,a,n])=>geo.setAttribute(k,new T.BufferAttribute(new Float32Array(a),n)));
+  const first=list[0][0],out=new T.Mesh(geo,first.material);out.castShadow=first.castShadow;out.receiveShadow=first.receiveShadow;into.add(out);return out}
+ // each moving part keeps its own group; the pieces inside it become one mesh per material
+ function compact(root){
+  const groups=[];root.traverse(n=>{if(!n.isMesh)groups.push(n)});
+  for(const g of groups){const by=new Map();
+   for(const c of g.children){if(!c.isMesh||c.children.length)continue;c.updateMatrix();const k=c.material.uuid+c.castShadow;(by.get(k)||by.set(k,[]).get(k)).push([c,c.matrix])}
+   for(const list of by.values())if(list.length>1){list.forEach(([c])=>g.remove(c));joinMeshes(list,g)}}}
+ // trees and rocks never move: join them by colour in blocks of ground, so off-screen blocks are still skipped
+ function compactScenery(){
+  const by=new Map(),done=scene.children.filter(o=>o.userData.still);
+  for(const o of done){o.updateMatrixWorld(true);o.traverse(c=>{if(!c.isMesh)return;const m=c.material;
+    const k=[m.color.getHex(),m.map?m.map.uuid:"",c.castShadow,c.receiveShadow,Math.floor(o.position.x/24),Math.floor(o.position.z/24)].join();
+    (by.get(k)||by.set(k,[]).get(k)).push([c,c.matrixWorld])})}
+  for(const list of by.values()){const m=joinMeshes(list,scene);m.matrixAutoUpdate=false}
+  done.forEach(o=>scene.remove(o))}
 
 
  const zz=i=>-i*11;
@@ -876,9 +900,10 @@ function makeWorld(){
    spike(.045,.3,horn,wrist.x+q*.04,wrist.y+.17,wrist.z+.04,w,.25,-q*.3);
    return w});
   g.traverse(n=>{if(n.isMesh)n.castShadow=n.material!==eye&&n.material!==slit&&n.material!==breath});
+  compact(g);
   // fire breath: glowing puffs that stream from the mouth
   const cols=blue?[0xffffff,0x9fe8ff,0x2f7fff]:[0xfff3b0,0xff8a1f,0xd8321a],puff=new T.IcosahedronGeometry(.13,0);
-  const flames=Array.from({length:48},(_,i)=>{const m=new T.Mesh(puff,new T.MeshBasicMaterial({color:cols[i%3],transparent:true,depthWrite:false,blending:T.AdditiveBlending}));m.visible=false;g.add(m);return m});
+  const flames=Array.from({length:24},(_,i)=>{const m=new T.Mesh(puff,new T.MeshBasicMaterial({color:cols[i%3],transparent:true,depthWrite:false,blending:T.AdditiveBlending}));m.visible=false;g.add(m);return m});
   g.userData={body,wings,dragon:{neck,head,jaw,tail,legs,flames}};return g;
   function chain_horn(pts,r1,r2,par){const curve=new T.CatmullRomCurve3(pts.map(p=>at(...p)));for(let i=0;i<6;i++)bone(curve.getPoint(i/6),curve.getPoint((i+1)/6),r1+(r2-r1)*i/6,r1+(r2-r1)*(i+1)/6,horn,par)}
  }
@@ -940,11 +965,13 @@ function makeWorld(){
   const flap=Math.sin(clock*(2+w*2))*(.2+w*.1);u.wings[0].rotation.z=flap+low*.35;u.wings[1].rotation.z=-flap-low*.35;
   if(a&&a.type==="fall"&&t>=0){const k=ease(t/.9);b.rotation.z=1.35*k;b.position.y=.15*k;d.neck.rotation.x=1.3*k;d.head.rotation.x=-.3*k}
   let mouth=null;
-  if(fire>0){m.updateMatrixWorld(true);mouth=m.worldToLocal(d.head.localToWorld(new T.Vector3(0,-.1,.62)))}
+  let aim=null;
+  if(fire>0){m.updateMatrixWorld(true);mouth=m.worldToLocal(d.head.localToWorld(new T.Vector3(0,-.1,.62)));
+   const foe=ents.find(e=>e.m===m),at=foe&&foe.face||pos;aim=m.worldToLocal(new T.Vector3(at.x,1,at.z))}
   d.flames.forEach((f,i)=>{f.visible=fire>0;if(!mouth)return;
-   const p=(clock*2.4+i/d.flames.length)%1,r=p*.55;
-   f.position.set(mouth.x+Math.sin(i*12.9)*r,Math.max(.1,mouth.y-p*.7+Math.cos(i*7.3)*r*.6),mouth.z+p*2.6);
-   f.scale.setScalar(.4+p*2.4);f.rotation.set(clock*5+i,i,0);f.material.opacity=fire*(1-p)*.85});
+   const p=(clock*2.4+i/d.flames.length)%1,r=Math.sin(p*Math.PI*.8)*.3;
+   f.position.lerpVectors(mouth,aim,p*1.05);f.position.x+=Math.sin(i*12.9)*r;f.position.y+=Math.cos(i*7.3)*r;f.position.z+=Math.sin(i*4.1)*r;
+   f.scale.setScalar(.5+p*2);f.rotation.set(clock*5+i,i,0);f.material.opacity=fire*(1-p*.7)*.85});
  }
  function move(m,walking){
   m.userData.bow&&m.userData.bow(0,true);
@@ -984,7 +1011,7 @@ function makeWorld(){
  function add(kind,m,x,z,extra){m.position.set(x,0,z);scene.add(m);const e={kind,m,home:V(x,z),tag:tag(),cd:1,dead:0,on:false,walking:false,...extra};ents.push(e);return e}
  ZONES.forEach((z,zi)=>z.m.forEach((d,i)=>{
   const f=monster(zi,i),area=zi>3,x=area?d[4]:zi<4?HOMES[zi*3+i].x:z.m.length>1?(i-1)*3.4:0,pz=area?d[5]:zi<4?HOMES[zi*3+i].z:zz(zi)-(i===1||z.boss?2.8:.8),m=area?areaFoe(f,d[3]):foeModel(f,zi);if(z.boss)m.scale.setScalar(1.5);
-  add("mob",m,x,pz,{f,zi,hp:f.max,aggro:area?f.name==="Marsh Spider"||d[0]==="Bandit Chief":i===1&&!z.boss,high:area&&d[3]!=="man"&&d[3]!=="dragon"?1.6:0,range:f.cls==="melee"||z.boss?2.2:4.5})}));
+  add("mob",m,x,pz,{f,zi,hp:f.max,aggro:area?f.name==="Marsh Spider"||d[0]==="Bandit Chief":i===1&&!z.boss,high:area&&d[3]!=="man"&&d[3]!=="dragon"?1.6:0,range:/Dragon/.test(f.name)?5:f.cls==="melee"||z.boss?2.2:4.5})}));
  [["weapon",4.3,9,{tunic:0x7a3b2a,body:1,hair:2}],["armour",-4.3,9,{tunic:0x2d5c8a,body:1,hair:4}],["potion",-4.3,16,{tunic:0x3f7a52,body:0,hair:3}]].forEach(([k,x,z,look])=>{
   const m=k==="weapon"?figure("archer",look):girlShop(k);m.userData.bow&&m.userData.bow(0,false);m.rotation.y=x>0?-Math.PI/2:Math.PI/2;add("shop",m,x,z,{shop:k})});
  const well=new T.Group();mesh(cyl(.8,.9,.7,12),0x9a9a92,0,.35,0,well);mesh(cyl(.62,.62,.06,12),0x6fd6ff,0,.72,0,well);
@@ -1041,12 +1068,12 @@ function makeWorld(){
  const bloom=new T.OctahedronGeometry(.07);bloom.translate(0,.2,0);
  scatter(bloom,380,(z,i)=>[[0xfff06a,0xff7ab8,0xffffff],[0xc9a46a,0xb0b0b0,0x8a8a8a],[0x8ff0ff,0xc7a6ff,0xffffff],[0xff8a2a,0xffc23a,0xd8402a],[0xffffff,0x9fe8ff,0xc7d8ff]][z][i%3],true);
 
- function pine(x,z,col,s=1){const g=group(x,height(x,z),z,scene);g.scale.setScalar(s);mesh(cyl(.13,.24,1.2,7),0x6b4a32,0,.6,0,g);
+ function pine(x,z,col,s=1){const g=group(x,height(x,z),z,scene);g.userData.still=1;g.scale.setScalar(s);mesh(cyl(.13,.24,1.2,7),0x6b4a32,0,.6,0,g);
   [[1,1.3,1.5],[.78,1.15,2.15],[.55,1,2.75]].forEach(([r,h,y],i)=>mesh(cone(r,h,8),new T.Color(col).multiplyScalar(1+i*.13),0,y,0,g).rotation.y=i)}
- function oak(x,z,s=1){const g=group(x,height(x,z),z,scene);g.scale.setScalar(s);mesh(cyl(.17,.28,1.5,7),0x7a5436,0,.75,0,g);
+ function oak(x,z,s=1){const g=group(x,height(x,z),z,scene);g.userData.still=1;g.scale.setScalar(s);mesh(cyl(.17,.28,1.5,7),0x7a5436,0,.75,0,g);
   [[0,2.1,0,.95],[.65,1.8,.2,.62],[-.6,1.85,-.15,.66],[.1,2.75,-.1,.6]].forEach(([a,b,d,r],i)=>mesh(new T.IcosahedronGeometry(r,1),i%2?0x5cb83a:0x46982f,a,b,d,g))}
- function dead(x,z){const g=group(x,height(x,z),z,scene);mesh(cyl(.08,.22,2.2,6),0x3d332e,0,1.1,0,g);[[.35,1.6,-.9],[-.32,2,.8],[.2,2.4,-.5]].forEach(([a,b,r])=>mesh(cyl(.03,.08,.9,5),0x3d332e,a,b,0,g).rotation.z=r)}
- function rock(x,z,col,r){const m=mesh(new T.DodecahedronGeometry(r),col,x,height(x,z)+r*.45,z,scene);m.rotation.set(rand(0,3),rand(0,3),rand(0,3));m.scale.y=rand(.6,1)}
+ function dead(x,z){const g=group(x,height(x,z),z,scene);g.userData.still=1;mesh(cyl(.08,.22,2.2,6),0x3d332e,0,1.1,0,g);[[.35,1.6,-.9],[-.32,2,.8],[.2,2.4,-.5]].forEach(([a,b,r])=>mesh(cyl(.03,.08,.9,5),0x3d332e,a,b,0,g).rotation.z=r)}
+ function rock(x,z,col,r){const m=mesh(new T.DodecahedronGeometry(r),col,x,height(x,z)+r*.45,z,scene);m.rotation.set(rand(0,3),rand(0,3),rand(0,3));m.scale.y=rand(.6,1);m.userData.still=1}
  // groves inside the edges, then a forest up the hills
  for(let n=0,made=0;n<1200&&made<280;n++){const x=rand(-50,50),z=rand(-72,47),far=outside(x,z),ar=areaAt(x,z);
   if(!clear(x,z)||far>16||far<.8)continue;made++;
@@ -1253,13 +1280,15 @@ function makeWorld(){
   composer.addPass(new T.UnrealBloomPass(new T.Vector2(256,256),.55,.45,.86))}}catch(e){composer=null}
  const grassSets=scene.children?scene.children.filter(n=>n.isInstancedMesh).map(n=>[n,n.count]):[];
  function quality(){
-  ren.setPixelRatio(Math.min(hq?2:1.25,devicePixelRatio||1));sized="";
+  ren.setPixelRatio(Math.min(hq?1.75:1,devicePixelRatio||1));sized="";
   grassSets.forEach(([n,c])=>n.count=hq?c:Math.floor(c*.4));
   sun.shadow.mapSize.set(hq?2048:1024,hq?2048:1024);if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null}
+  sun.castShadow=hq;
   $("gfx").textContent="Graphics: "+(hq?"high":"low");
  }
  // a few low stones mark out each area
  HOMES.forEach(q=>{for(let n=0;n<6;n++){const a=n/6*Math.PI*2+.4;rock(q.x+Math.cos(a)*6,q.z+Math.sin(a)*6,q.tint,rand(.25,.5))}});
+ compactScenery();
 
  $("gfx").addEventListener("click",()=>{hq=!hq;picked=true;try{localStorage.setItem("triad-gfx",hq?"high":"low")}catch(e){}quality()});
  function draw(dt,w,h){
@@ -1288,7 +1317,7 @@ function makeWorld(){
  try{auto=localStorage.getItem("triad-auto")!=="off"}catch(e){}
  const msg=(t,s=3)=>{$("msg").textContent=t;msgT=s};
  const me_=()=>fighter(P);
- const reach=()=>P.cls==="melee"?2:5;
+ const reach=e=>(P.cls==="melee"?2:5)+(e&&e.f&&/Dragon/.test(e.f.name)?3:0);
  const unlocked=e=>e.kind!=="mob"||P.level>=ZONES[e.zi].lv-1;
  const duel=()=>ents.find(e=>e.kind==="rival"&&e.on);
 
@@ -1302,7 +1331,8 @@ function makeWorld(){
  function calm(e){e.on=false;e.hp=e.f?e.f.max:0;e.cd=1;if(target===e)target=null}
  function engage(e){return;if(!e.on){e.on=true;e.cd=1}}
  function pop(at,text,hurt){if(hurt)$("cv").animate?.([{filter:"none"},{filter:"sepia(1) saturate(5) hue-rotate(-50deg)",offset:.25},{filter:"none"}],{duration:350,delay:300});const p=project(at,1.9),d=document.createElement("div");d.className="pop"+(hurt?" hurt":"");d.textContent=text;d.style.left=p.x-10+(Math.random()*30-15)+"px";d.style.top=p.y+"px";$("labels").appendChild(d);setTimeout(()=>d.remove(),900)}
- function project(v,h){const p=new T.Vector3(v.x,h,v.z).project(cam);return{x:(p.x+1)/2*ren.domElement.clientWidth,y:(1-p.y)/2*ren.domElement.clientHeight,behind:p.z>1}}
+ let viewW=0,viewH=0;
+ function project(v,h){const p=new T.Vector3(v.x,h,v.z).project(cam);return{x:(p.x+1)/2*viewW,y:(1-p.y)/2*viewH,behind:p.z>1}}
 
  function endDuel(e,won){
   const exp=1/(1+Math.pow(10,(e.r.rating-P.rating)/400)),d=Math.round(32*((won?1:0)-exp));
@@ -1783,7 +1813,7 @@ function makeWorld(){
    else if(dest){moving=true;if(dist(pos,dest)<.1)dest=null;else{hero.rotation.y=step(pos,route(pos,dest),mounted?9:4.5,dt);walking=true}}
    else if(target&&target.kind==="fish"){const e=target;moving=true;
     if(dist(pos,e.shore)>.15){hero.rotation.y=step(pos,e.shore,mounted?9:4.5,dt);walking=true}else{target=null;beginCast(e)}}
-   else if(target){const e=target,near=e.kind==="mob"||e.kind==="rival"?reach():2.2;
+   else if(target){const e=target,near=e.kind==="mob"||e.kind==="rival"?reach(e):2.2;
     hero.rotation.y=Math.atan2(e.m.position.x-pos.x,e.m.position.z-pos.z);
     if((e.house&&houseAt(pos)!==e.house)||dist(pos,e.m.position)>near){const p=route(pos,e.m.position);hero.rotation.y=step(pos,p,mounted?9:4.5,dt);walking=true}
     else if(e.kind==="shop"){shopNpc=e;talk=0;openPanel("shop");target=null}
@@ -1794,7 +1824,7 @@ function makeWorld(){
   }
   // standing near any monster starts the fight, whether or not it is aggressive
   if(auto&&!race&&!moving&&!target&&!fallen&&!pvp&&!duel()){
-   const near=ents.filter(e=>e.kind==="mob"&&!e.dead&&unlocked(e)&&dist(pos,e.m.position)<=reach()+.6).sort((x,y)=>dist(pos,x.m.position)-dist(pos,y.m.position))[0];
+   const near=ents.filter(e=>e.kind==="mob"&&!e.dead&&unlocked(e)&&dist(pos,e.m.position)<=reach(e)+.6).sort((x,y)=>dist(pos,x.m.position)-dist(pos,y.m.position))[0];
    if(near){target=near;engage(near)}
   }
   {const a=areaAt(pos.x,pos.z),hm=HOMES.find(q=>Math.hypot(pos.x-q.x,pos.z-q.z)<8),here=hm?hm.n:a>=0?ZONES[a].n:Math.abs(pos.x)<12&&pos.z>28?"Willow Pond":Math.abs(pos.x)<12&&pos.z>3&&pos.z<27?"Town":"";
@@ -1858,15 +1888,15 @@ function makeWorld(){
   const walking=update(dt);if(!hero)return;
   hero.position.copy(pos);pose(hero,walking&&!mounted);ride(hero,mounted,dt);
   horses.forEach((h,m)=>{if(!m.parent){scene.remove(h);horses.delete(m)}});
-  for(const e of ents)if(e.kind!=="well"&&e.kind!=="fish")pose(e.m,e.walking);
+  for(const e of ents)if(e.kind!=="well"&&e.kind!=="fish"&&(e.kind!=="mob"||dist(pos,e.m.position)<=45))pose(e.m,e.walking);
   fishFrame(dt);houseFrame(dt);
   folk.forEach(m=>pose(m,false));
-  for(const e of ents)e.m.visible=!(e.dead&&e.dead<6&&e.kind==="mob")&&!(e.m.userData.wings&&dist(pos,e.m.position)>40);
+  for(const e of ents)e.m.visible=!(e.dead&&e.dead<6&&e.kind==="mob")&&!(e.kind==="mob"&&dist(pos,e.m.position)>45);
   shot.visible=false;
   for(const[m,a] of acts){const c=m.userData.cls;if(m.userData.dragon||a.type!=="attack"||a.t<(c==="archer"?.2:.1)||a.t>.45||!c||c==="melee")continue;
    const mob=ents.find(e=>e.kind==="mob"&&e.m===m),other=[...others.values()].find(o=>o.m===m),mobs=ents.filter(e=>e.kind==="mob");
     const to=m===hero?target&&target.m:mob?mob.face&&{position:mob.face}:other?mobs[other.aim]&&mobs[other.aim].m:null;if(!to)continue;shot.visible=true;shot.position.lerpVectors(m.position,to.position,Math.max(0,(a.t-(c==="archer"?.2:.1))/(c==="archer"?.25:.35)));shot.position.y=1.15;shot.material.color.set(c==="mage"?0x9fd8ff:0xffe08a)}
-  const w=ren.domElement.clientWidth,h=ren.domElement.clientHeight;
+  const w=viewW=ren.domElement.clientWidth,h=viewH=ren.domElement.clientHeight;
   selfRing.position.set(pos.x,.05,pos.z);selfRing.rotation.y+=dt;foeRing.visible=!!(target&&!target.dead&&target.kind!=="shop"&&target.kind!=="well"&&target.kind!=="fish");if(foeRing.visible)foeRing.position.set(target.m.position.x,.05,target.m.position.z);
   {const flat_=Math.cos(pitch)*zoom;cam.position.set(pos.x+Math.sin(yaw)*flat_,1.2+Math.sin(pitch)*zoom,pos.z+Math.cos(yaw)*flat_);cam.lookAt(pos.x,1.2,pos.z);}cam.updateMatrixWorld();
   ambience();netFrame(dt);raceFrame(dt);draw(dt,w,h);labels();hud();minimap(dt);
