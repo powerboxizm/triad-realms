@@ -85,7 +85,7 @@ input{font:16px var(--body);padding:9px;border-radius:6px;border:1px solid var(-
  <div id="rot"><b>Turn your phone sideways to play</b><button class="go" id="full">Go full screen</button></div>
  <div id="top">
   <div class="chip"><div class="row num"><span id="who"></span><span id="gold"></span></div><div class="bar"><i id="hpbar"></i></div><div class="row num"><span id="hptext"></span><span id="xptext"></span></div><div class="bar xp"><i id="xpbar"></i></div></div>
-  <div class="row"><button id="auto"></button><button id="gfx"></button><button id="herobtn">Hero</button><button id="logout">Log out</button><button id="full2">Full screen</button><button id="gearbtn">Equipment</button><button id="chatbtn" hidden>Chat</button><span class="chip" id="online">Connecting…</span></div>
+  <div class="row"><button id="auto"></button><button id="gfx"></button><button id="herobtn">Hero</button><button id="logout">Log out</button><button id="full2">Full screen</button><button id="gearbtn">Equipment</button><button id="chatbtn" hidden>Chat</button><button id="ovbtn">Menu</button><span class="chip" id="online">Connecting…</span></div>
  </div>
  <canvas id="map" width="208" height="208" aria-label="Minimap"></canvas>
  <div id="bottom">
@@ -203,6 +203,12 @@ const RACE=(()=>{
  return{line,gates,near,length,half:1.6,reach:4.5};
 })();
 const CAVE={mouth:{x:0,z:-59.3},out:{x:0,z:-57.3},in:{x:200,z:17},exit:{x:200,z:21.2}};
+// gems fit Rare or better equipment: [name, stat, colour]
+const GEMS=[["Ruby","atk"],["Emerald","def"],["Sapphire","hp"]];
+// pets: [name, model, stat, bonus, price]
+const PETS=[["Rat","rat","atk",6,800],["Piglet","boar","def",8,1500],["Slime","slime","blk",8,2500],["Spider","spider","dex",10,4000]];
+const STORY=[["Mud Golem",3],["Field Rat",5],["Bog Slime",5],["Cinder Wolf",6],["Cutthroat",8],["Drowned Knight",8],["Spire Dragon",3],["Blue Dragon",4],["Frost Wraith",10],["Frost Queen",1]];
+const DAILY=[["Defeat 25 monsters",25],["Defeat 2 bosses",2],["Defeat 5 dragons",5]];
 const GEAR={weapon:{n:"Weapon",d:"+4 attack per tier",c:60},armor:{n:"Armour",d:"+3 Defence per tier",c:50},shield:{n:"Ward charm",d:"+3 Block per tier",c:40}};
 const $=id=>document.getElementById(id),rnd=n=>Math.floor(Math.random()*n);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
@@ -225,8 +231,8 @@ const bonus=it=>{const o={};for(const[k,v] of Object.entries(SLOTS[it.s][2]))o[k
 const itemName=it=>RARITY[it.r][0]+" "+(it.s==="weapon"?WEAPONS[it.c][0]:SLOTS[it.s][0]);
 const itemIcon=it=>it.s==="weapon"?WEAPONS[it.c][1]:SLOTS[it.s][1];
 const sellPrice=it=>Math.round((4+it.l*2)*RARITY[it.r][2]**2);
-function cleanItem(i){if(!i||!SLOTS[i.s])return null;const o={s:i.s,r:int(i.r,0,4),l:int(i.l,1,60)};if(o.s==="weapon"){if(!WEAPONS[i.c])return null;o.c=i.c}return o}
-const gearTotals=p=>{const t={atk:0,def:0,blk:0,dex:0,hp:0,spd:0};Object.values(p.eq).forEach(it=>{for(const[k,v] of Object.entries(bonus(it)))t[k]+=v});return t};
+function cleanItem(i){if(!i||!SLOTS[i.s])return null;const o={s:i.s,r:int(i.r,0,4),l:int(i.l,1,60)};if(o.r>=2&&int(i.g,0,3))o.g=int(i.g,0,3);if(o.s==="weapon"){if(!WEAPONS[i.c])return null;o.c=i.c}return o}
+const gearTotals=p=>{const t={atk:0,def:0,blk:0,dex:0,hp:0,spd:0};Object.values(p.eq).forEach(it=>{for(const[k,v] of Object.entries(bonus(it)))t[k]+=v;if(it.g){const g=GEMS[it.g-1][1];t[g]+=Math.round((2+it.l/3)*(g==="hp"?5:1))}});const pet=PETS[p.pet-1];if(pet)t[pet[2]]+=pet[3];return t};
 function rollItem(cls,level,boss){
  let roll=Math.random()*100,r=0;for(const w of [60,27,9,3,1]){if((roll-=w)<0)break;r++}
  r=Math.min(4,boss?Math.max(2,r):r);const keys=Object.keys(SLOTS),s=keys[Math.floor(Math.random()*keys.length)];
@@ -239,6 +245,10 @@ function clean(p){ // saved or shared data is untrusted
  Object.keys(GEAR).forEach(g=>o.gear[g]=int(p.gear&&p.gear[g],0,10));
  o.eq={};Object.keys(SLOTS).forEach(k=>{const it=cleanItem(p.eq&&p.eq[k]);if(it&&it.s===k&&(k!=="weapon"||it.c===o.cls))o.eq[k]=it});
  o.bag=(Array.isArray(p.bag)?p.bag:[]).slice(0,BAG).map(cleanItem).filter(Boolean);
+ o.bank=(Array.isArray(p.bank)?p.bank:[]).slice(0,60).map(cleanItem).filter(Boolean);
+ o.guild=String(p.guild||"").slice(0,16);o.pets=int(p.pets,0,15);o.pet=int(p.pet,0,4);
+ o.gems=[0,1,2].map(i=>int(p.gems&&p.gems[i],0,99));
+ o.qs=int(p.qs,0,STORY.length);o.qp=int(p.qp,0,999);o.day=int(p.day,0,1e6);o.dp=[0,1,2].map(i=>int(p.dp&&p.dp[i],0,999));o.dc=int(p.dc,0,7);
  return o;
 }
 function newHero(name,cls){return clean({name,cls,level:1,gold:30,potions:2,rating:1000,stats:{...CLS[cls].base}})}
@@ -1315,6 +1325,16 @@ function makeWorld(){
   cover.textContent=text;cover.style.display="grid";cover.hidden=false;setTimeout(()=>{cover.style.display="none";cover.hidden=true},900);
  }
  cover.style.display="none";
+ const petMap=new Map();
+ function petFrame(dt){
+  const want=new Map();if(hero&&P.pet)want.set(hero,P.pet);others.forEach(o=>{if(o.p&&o.p.pet)want.set(o.m,o.p.pet)});
+  for(const[owner,q] of petMap)if(want.get(owner)!==q.kind){scene.remove(q.m);petMap.delete(owner)}
+  for(const[owner,kind] of want){let q=petMap.get(owner);
+   if(!q){const m=beast(PETS[kind-1][1],"melee");m.scale.setScalar(.45);m.position.copy(owner.position);scene.add(m);petMap.set(owner,q={m,kind})}
+   const p=q.m.position,dx=owner.position.x-p.x,dz=owner.position.z-p.z,d=Math.hypot(dx,dz),move_=d>1.3;
+   if(d>12)p.copy(owner.position);else if(move_){const k=Math.min(1,dt*3*(d-1.1)/d*2);p.x+=dx*k;p.z+=dz*k;q.m.rotation.y=Math.atan2(dx,dz)}
+   p.y=0;pose(q.m,move_)}
+ }
  function caveFrame(){
   const inside=pos.x>150,colour=inside?0x16324a:0xcfe6ee;
   scene.fog.color.set(colour);scene.background.set(colour);sky.visible=!inside;
@@ -1405,7 +1425,7 @@ function makeWorld(){
  async function act_(a,v,name){
   try{const r=await fetch("act",{method:"POST",body:JSON.stringify({a,v,name})}),j=await r.json();
    if(r.status===401)return location.reload();if(!r.ok)return msg(j.error||"That didn't work.");
-   if(j.msg)msg(j.msg);if(a!=="reset")take(j.hero)}catch(e){msg("Couldn't reach the server.")}
+   if(j.msg)msg(j.msg);if(j.x)OX=j.x;if(a!=="reset")take(j.hero)}catch(e){msg("Couldn't reach the server.")}
  }
  function take(h){
   const look=p=>p&&p.body+" "+p.hair+JSON.stringify(p.eq),old=look(P);P=clean(h);if(!P)return;
@@ -1488,7 +1508,7 @@ function makeWorld(){
    o.m.rotation.y=o.ry||0;o.m.position.y=0;pose(o.m,walking&&!o.mounted);ride(o.m,o.mounted,dt);if(o.fishing||o.m.userData.rod){equip(o.m,o.fishing);o.fishing&&hold(o.m,0)}
    if(o.sayFor>0&&(o.sayFor-=dt)<=0)o.say="";
    const pt=project(o.m.position,2.5);o.tag.el.hidden=pt.behind||dist(pos,o.m.position)>22;
-   const text=(o.say?"“"+o.say+"”\n":"")+o.p.name+" · "+o.p.level;if(o.tag.text!==text)o.tag.name.textContent=o.tag.text=text;
+   const text=(o.say?"“"+o.say+"”\n":"")+o.p.name+" · "+o.p.level+(o.p.guild?" <"+o.p.guild+">":"");if(o.tag.text!==text)o.tag.name.textContent=o.tag.text=text;
    o.tag.bar.hidden=!(o.was<fighter(o.p).max);
    o.tag.el.style.transform=`translate(${pt.x}px,${pt.y}px) translate(-50%,-100%)`});
   if((netWait-=dt)<=0){netWait=.1;const r3=v=>Math.round(v*100)/100;
@@ -1674,10 +1694,30 @@ function makeWorld(){
   chosen=null;
  }
  $("gearbtn").addEventListener("click",()=>{chosen=null;openPanel(panel==="gear"?"":"gear")});
+ function overhaul(el,top){
+  const tab=panel.slice(2),btn=(v,t,off)=>`<button data-a="ov" data-v="${esc(v)}" ${off?"disabled":""}>${t}</button>`,row=(a,b)=>`<div class="row"><div>${a}</div><span>${b}</span></div>`;
+  const name=i=>esc(itemName(i))+(i.g?" ◆"+GEMS[i.g-1][0]:"");
+  let h=top("Menu")+`<div class="row">${[["quests","Quests"],["bank","Bank"],["market","Market"],["social","Social"],["pets","Pets & gems"]].map(([k,t])=>btn("tab|"+k,t,k===tab)).join("")}</div>`;
+  if(tab==="quests"){const q=STORY[P.qs];
+   h+=q?row(`<b>Story ${P.qs+1}/${STORY.length}:</b> defeat ${q[0]} (${P.qp}/${q[1]})`,btn("story","Claim",P.qp<q[1])):"<p>Story complete.</p>";
+   h+=DAILY.map((d,i)=>row(`${d[0]} (${Math.min(P.dp[i],d[1])}/${d[1]})<div class="mute">Daily task</div>`,P.dc>>i&1?"Done":btn("daily|"+i,"Claim",P.dp[i]<d[1]))).join("")}
+  if(tab==="bank")h+=`<p class="mute">Bank ${P.bank.length}/60</p>`+P.bank.map((it,i)=>row(name(it),btn("withdraw|"+i,"Take"))).join("")+`<p><b>Your bag</b></p>`+P.bag.map((it,i)=>row(name(it),btn("deposit|"+i,"Store"))).join("");
+  if(tab==="market"){h+=(OX.owed?row(`Your sales: ${OX.owed} gold`,btn("collect","Collect")):"")+(OX.market||[]).map(l=>row(`${name(l.item)}<div class="mute">${esc(bonusText(l.item))} · ${esc(l.name)}</div>`,l.mine?btn("unlist|"+l.id,"Cancel"):btn("buyl|"+l.id,l.price+" gold",P.gold<l.price))).join("")+
+   `<p><b>Sell from your bag</b> at <input id="price" type="number" min="1" value="100" style="width:90px"> gold</p>`+P.bag.map((it,i)=>row(name(it),btn("list|"+i,"List"))).join("")}
+  if(tab==="social"){h+=(OX.pinv?row(esc(OX.pinv)+" invited you to a party",btn("pjoin","Join")):"")+(OX.ginv?row("Invite to guild "+esc(OX.ginv),btn("gjoin","Join")):"")+
+   `<p><b>Party</b> ${(OX.party||[]).map(esc).join(", ")||"none"}</p>${OX.party?btn("pleave","Leave party"):""}<p><b>Guild</b> ${esc(P.guild)||"none"} <span class="mute">(+5% XP and gold)</span></p>`+
+   (P.guild?btn("gleave","Leave guild"):`<input id="gname" maxlength="16" placeholder="Guild name">`+btn("gcreate","Create for 500 gold",P.gold<500))+
+   `<p><b>Online</b></p>`+(OX.online||[]).map(o=>row(esc(o.name)+" · "+o.level,btn("pinv|"+o.peer,"Party")+(P.guild?btn("ginvite|"+o.peer,"Guild"):""))).join("")}
+  if(tab==="pets"){h+=PETS.map((p,i)=>row(`<b>${p[0]}</b><div class="mute">+${p[3]} ${p[2]}</div>`,P.pets>>i&1?btn("pet|"+(P.pet===i+1?0:i+1),P.pet===i+1?"Dismiss":"Summon"):btn("petbuy|"+i,p[4]+" gold",P.gold<p[4]))).join("")+
+   `<p><b>Gems</b> ${GEMS.map((g,i)=>g[0]+" "+P.gems[i]).join(" · ")}<div class="mute">Monsters drop them. Fit one into worn Rare or better gear. A replaced gem is lost.</div></p>`+
+   Object.entries(P.eq).filter(([,it])=>it.r>=2).map(([k,it])=>row(name(it),GEMS.map((g,i)=>btn("gem|"+k+"|"+i,g[0],!P.gems[i])).join(""))).join("")}
+  el.innerHTML=h;
+ }
  function openPanel(kind,who){panel=kind;if(who)picked_=who;armed=false;drawPanel()}
  function drawPanel(){
   const el=$("panel");el.hidden=!panel;el.className="card"+(panel==="gear"?" big":"");if(!panel)return;
   const top=t=>`<div class="row"><h2>${t}</h2><button data-a="close">Close</button></div>`;
+  if(panel.startsWith("x:"))return overhaul(el,top);
   if(panel==="chat"||panel==="player")return playerPanel(top);
   if(panel==="race"||panel==="raceask")return racePanel(top);
   if(panel==="gear"){const y=el.scrollTop;equipment();el.scrollTop=y;return}
@@ -1692,6 +1732,11 @@ function makeWorld(){
  }
  $("panel").addEventListener("click",ev=>{const b=ev.target.closest("button[data-a]");if(!b)return;const a=b.dataset.a,v=b.dataset.v;
   if(a==="close")return openPanel("");
+  if(a==="ov"){const[op,x,y]=v.split("|");
+   if(op==="tab"){openPanel("x:"+x);return act_("view")}
+   if(op==="list")return act_(op,{i:+x,price:+$("price").value});
+   if(op==="gcreate")return act_(op,$("gname").value);
+   return act_(op,y===undefined?x:[x,y])}
   if(raceAction(a,v))return;
   if(a==="fishstart")return startFishing();
   if(a==="talk")talk++;
@@ -1703,6 +1748,8 @@ function makeWorld(){
 
  const autoText=()=>{$("auto").textContent="Auto retaliate: "+(auto?"on":"off");$("auto").setAttribute("aria-pressed",auto)};
  $("auto").addEventListener("click",()=>{auto=!auto;try{localStorage.setItem("triad-auto",auto?"on":"off")}catch(e){}autoText()});
+ let OX={};
+ $("ovbtn").addEventListener("click",()=>{openPanel("x:quests");act_("view")});
  $("herobtn").addEventListener("click",()=>openPanel(panel==="hero"?"":"hero"));
  function drink(){act_("potion")}
  $("potion").addEventListener("click",drink);
@@ -1932,7 +1979,7 @@ function makeWorld(){
   const w=viewW=ren.domElement.clientWidth,h=viewH=ren.domElement.clientHeight;
   selfRing.position.set(pos.x,.05,pos.z);selfRing.rotation.y+=dt;foeRing.visible=!!(target&&!target.dead&&target.kind!=="shop"&&target.kind!=="well"&&target.kind!=="fish");if(foeRing.visible)foeRing.position.set(target.m.position.x,.05,target.m.position.z);
   {const flat_=Math.cos(pitch)*zoom;cam.position.set(pos.x+Math.sin(yaw)*flat_,1.2+Math.sin(pitch)*zoom,pos.z+Math.cos(yaw)*flat_);cam.lookAt(pos.x,1.2,pos.z);}cam.updateMatrixWorld();
-  ambience();caveFrame();netFrame(dt);raceFrame(dt);draw(dt,w,h);labels();hud();minimap(dt);
+  ambience();caveFrame();netFrame(dt);petFrame(dt);raceFrame(dt);draw(dt,w,h);labels();hud();minimap(dt);
  }
  const shot=mesh(new T.OctahedronGeometry(.16),0xffe08a,0,0,0,scene);shot.visible=false;
  requestAnimationFrame(frame);

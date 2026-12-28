@@ -38,7 +38,7 @@ async function db(...cmd){
 /* ---------- game rules: read from index.html so client and server always agree ---------- */
 const html=page.toString(),cut_=(a,b)=>{const i=html.indexOf(a),j=html.indexOf(b,i);if(i<0||j<0)throw new Error("index.html is missing game rules");return html.slice(i,j)};
 const G=new Function(cut_("const STATS=","let P=null")+cut_("const need=","function allRivals").replace(/function reward[^\n]*/,"")+
-  ";return{RACE,CAVE,STATS,CLS,ZONES,HOMES,GEAR,SLOTS,BAG,clean,newHero,fighter,monster,hit,rollItem,itemName,sellPrice,need,fneed,FISH}")();
+  ";return{RACE,CAVE,GEMS,PETS,STORY,DAILY,STATS,CLS,ZONES,HOMES,GEAR,SLOTS,BAG,clean,newHero,fighter,monster,hit,rollItem,itemName,sellPrice,need,fneed,FISH}")();
 
 /* ---------- saves are batched; one queue stops a delete and a save from crossing ---------- */
 const pending=new Map();
@@ -155,14 +155,16 @@ async function act(req,res){
   }else if(a==="reset"){
     if(p)forfeit(p,"quit");
     box.hero=null;pending.delete(user);
+    if(p)leaveParty(p);
+    const M=await loadMarket();M.list=M.list.filter(l=>l.user!==user);delete M.owed[user];await saveMarket(M);
     await inTurn(async()=>{await db("DEL","hero:"+user);await db("SREM","heroes",user)});
     return reply(res,200);
   }else if(!box.hero)return reply(res,400,{error:"Create a hero first."});
   else if(a==="potion"){
     const h=box.hero,max=G.fighter(h).max;
     if(p&&!p.fallen&&h.potions&&p.hp<max){h.potions--;p.hp=Math.min(max,p.hp+Math.round(max*.5));changed(user,h)}
-  }else{note=action(box.hero,a,v);changed(user,box.hero)}
-  reply(res,200,{hero:box.hero,msg:note});
+  }else{note=action(box.hero,a,v)||await overhaul(box.hero,p,user,a,v);if(a!=="view")changed(user,box.hero)}
+  reply(res,200,{hero:box.hero,msg:note,x:await extras(p,user)});
 }
 
 /* ---------- the shared world ---------- */
@@ -227,16 +229,70 @@ const raceState=p=>{const r=p.race;if(!r)return;const left=(r.go-Date.now())/100
 function spawn(p){Object.assign(p,{x:0,z:12,target:-1,fishing:false,mounted:false,hp:p.box.hero?G.fighter(p.box.hero).max:1,dirty:true})}
 const calm=m=>{m.foe=null;m.hp=m.f.max;m.by.clear()};
 
+/* ---------- quests, rewards, market, parties and guilds ---------- */
+const today=()=>Math.floor(Date.now()/864e5);
+function newDay(h){if(h.day!==today()){h.day=today();h.dp=[0,0,0];h.dc=0}}
+function grant(h,xp,gold){
+  h.xp+=xp;h.gold+=gold;let up=false;
+  while(h.level<60&&h.xp>=G.need(h.level)){h.xp-=G.need(h.level);h.level++;h.points+=3;up=true}
+  return up;
+}
+function progress(h,name,boss){
+  newDay(h);const q=G.STORY[h.qs];if(q&&q[0]===name&&h.qp<q[1])h.qp++;
+  h.dp[0]++;if(boss)h.dp[1]++;if(/Dragon/.test(name))h.dp[2]++;
+}
+let market=null;
+const loadMarket=()=>market||(market=db("GET","market").then(t=>t?JSON.parse(t):{next:1,list:[],owed:{}}).catch(e=>{market=null;throw e}));
+const saveMarket=async M=>{await inTurn(()=>db("SET","market",JSON.stringify(M)));await flush()};
+async function overhaul(h,p,user,a,v){
+  const M=await loadMarket(),int=Number.isInteger;let note,dirty=false;newDay(h);
+  const other=()=>p&&[...players.values()].find(q=>q!==p&&q.box.hero&&String(q.peer)===String(v));
+  if(a==="story"){const q=G.STORY[h.qs];if(q&&h.qp>=q[1]){const n=h.qs+1;grant(h,n*150,n*100);h.gems[n%3]=Math.min(99,h.gems[n%3]+1);h.qs=n;h.qp=0;note="Quest complete: +"+n*150+" XP, +"+n*100+" gold and a "+G.GEMS[n%3][0]+"."}}
+  else if(a==="daily"){const i=Number(v),d=G.DAILY[i];if(d&&h.dp[i]>=d[1]&&!(h.dc>>i&1)){h.dc|=1<<i;grant(h,100+h.level*20,100+h.level*10);note="Daily task reward collected."}}
+  else if(a==="deposit"||a==="withdraw"){const i=Number(v),from=a==="deposit"?h.bag:h.bank,to=a==="deposit"?h.bank:h.bag;if(int(i)&&from[i]){if(to.length>=(to===h.bank?60:G.BAG))return"No room.";to.push(...from.splice(i,1))}}
+  else if(a==="list"){const{i,price}=v||{};if(int(i)&&h.bag[i]&&int(price)&&price>0&&price<=1e6){if(M.list.length>=200||M.list.filter(l=>l.user===user).length>=8)return"Market listing limit reached.";M.list.push({id:M.next++,user,name:h.name,price,item:h.bag.splice(i,1)[0]});dirty=true}}
+  else if(a==="unlist"||a==="buyl"){const n=M.list.findIndex(l=>l.id===Number(v)),l=M.list[n];if(!l)return"That listing has gone.";
+    if((a==="unlist")!==(l.user===user))return;
+    if(h.bag.length>=G.BAG)return"Your bag is full.";
+    if(a==="buyl"){if(h.gold<l.price)return"Not enough gold.";h.gold-=l.price;M.owed[l.user]=(M.owed[l.user]||0)+Math.floor(l.price*.95);note="Bought!"}
+    M.list.splice(n,1);h.bag.push(l.item);dirty=true}
+  else if(a==="collect"){if(M.owed[user]){h.gold+=M.owed[user];delete M.owed[user];dirty=true}}
+  else if(a==="petbuy"){const i=Number(v),q=G.PETS[i];if(q&&!(h.pets>>i&1)&&h.gold>=q[4]){h.gold-=q[4];h.pets|=1<<i;h.pet=i+1}}
+  else if(a==="pet"){const n=Number(v);if(n===0||(G.PETS[n-1]&&h.pets>>(n-1)&1))h.pet=n}
+  else if(a==="gem"){const[k,g]=Array.isArray(v)?v:[],i=Number(g),it=Object.hasOwn(h.eq,k)&&h.eq[k];if(it&&it.r>=2&&h.gems[i]>0){h.gems[i]--;it.g=i+1}}
+  else if(a==="gcreate"){const n=String(v||"").replace(/[^\w ]/g,"").trim().slice(0,16);if(n&&!h.guild&&h.gold>=500){if([...players.values()].some(q=>q.box.hero&&q.box.hero.guild.toLowerCase()===n.toLowerCase()))return"That name is taken.";h.gold-=500;h.guild=n}}
+  else if(a==="gleave")h.guild="";
+  else if(a==="ginvite"){const q=other();if(q&&h.guild){q.ginv=h.guild;q.note=h.name+" invited you to a guild. Open Menu, then Social.";note="Invite sent."}}
+  else if(a==="gjoin"){if(p&&p.ginv&&!h.guild){h.guild=p.ginv;p.ginv=null}}
+  else if(a==="pinv"){const q=other();if(q){q.pinv=p;q.note=h.name+" invited you to a party. Open Menu, then Social.";note="Invite sent."}}
+  else if(a==="pjoin"){const f=p&&p.pinv;if(f&&players.has(f.token)){const set=f.party||new Set([f]);if(set.size>=4)return"That party is full.";leaveParty(p);set.add(p);set.forEach(q=>q.party=set);p.pinv=null}}
+  else if(a==="pleave"&&p)leaveParty(p);
+  if(dirty){changed(user,h);await saveMarket(M)}
+  return note;
+}
+function leaveParty(p){const set=p.party;if(!set)return;set.delete(p);p.party=null;if(set.size<2)set.forEach(q=>q.party=null)}
+async function extras(p,user){
+  const M=await loadMarket();
+  const live=[...players.values()].filter(q=>q.box.hero);
+  return{market:M.list.map(l=>({id:l.id,name:l.name,price:l.price,item:l.item,mine:l.user===user})),owed:M.owed[user]||0,
+    online:live.filter(q=>q!==p).map(q=>({peer:q.peer,name:q.box.hero.name,level:q.box.hero.level})),
+    party:p&&p.party?[...p.party].filter(q=>players.has(q.token)&&q.box.hero).map(q=>q.box.hero.name):null,
+    pinv:p&&p.pinv&&p.pinv.box.hero?p.pinv.box.hero.name:"",ginv:p&&p.ginv||""};
+}
+
 function kill(m){
   const L=m.f.lv,boss=G.ZONES[m.zi].boss,xp=18+L*9+(boss?200:0),gold=8+L*4+(boss?150:0);
-  for(const p of m.by){
+  // party members standing nearby share the kill
+  const share=new Set(m.by);for(const p of m.by)if(p.party)p.party.forEach(q=>share.add(q));
+  for(const p of share){
     const h=p.box.hero;if(!h||!players.has(p.token)||dist(p,m)>15)continue;
-    h.xp+=xp;h.gold+=gold;let up=false;
-    while(h.level<60&&h.xp>=G.need(h.level)){h.xp-=G.need(h.level);h.level++;h.points+=3;up=true}
+    const bonus=h.guild?1.05:1,gx=Math.round(xp*bonus),gg=Math.round(gold*bonus),up=grant(h,gx,gg);
+    progress(h,m.f.name,boss);
     let loot="";
     if(boss||Math.random()<.45){const i=G.rollItem(h.cls,L,boss);
       if(h.bag.length<G.BAG){h.bag.push(i);loot=" Dropped: "+G.itemName(i)+"!"}else{h.gold+=G.sellPrice(i);loot=" Bag full, loot sold."}}
-    p.note="+"+xp+" XP, +"+gold+" gold."+loot+(up?" Level up!":"");changed(p.user,h);
+    if(boss||Math.random()<.08){const g=Math.floor(Math.random()*3);h.gems[g]=Math.min(99,h.gems[g]+1);loot+=" Found a "+G.GEMS[g][0]+"."}
+    p.note="+"+gx+" XP, +"+gg+" gold."+loot+(up?" Level up!":"");changed(p.user,h);
   }
   calm(m);m.dead=8;m.x=m.home.x;m.z=m.home.z;m.wp=null;
 }
@@ -296,7 +352,7 @@ setInterval(()=>{
   const list=mobs.map(m=>[r2(m.x),r2(m.z),m.hp,r2(m.dead),m.hits,m.swings,m.foe?m.foe.peer:0]);
   const peers=[...players.values()].map(p=>{
     const h=p.box.hero;
-    return{peer:p.peer,presence:h?{x:r2(p.x),z:r2(p.z),ry:p.ry,hp:Math.ceil(p.hp),swing:p.swing,fishing:p.fishing,mounted:p.mounted,target:p.target,p:{...h,bag:[]}}:{}};
+    return{peer:p.peer,presence:h?{x:r2(p.x),z:r2(p.z),ry:p.ry,hp:Math.ceil(p.hp),swing:p.swing,fishing:p.fishing,mounted:p.mounted,target:p.target,p:{...h,bag:[],bank:[]}}:{}};
   });
   for(const p of players.values()){
     write(p,event({type:"state",peers}));
@@ -331,12 +387,12 @@ async function events(req,res){
   const user=await who(req);if(!user)return reply(res,401);
   const box=await heroOf(user);
   const old=find(user);
-  if(old){forfeit(old,"left");write(old,event({type:"kick"}));old.res.end();players.delete(old.token)} // a stale or second window gives way
+  if(old){forfeit(old,"left");write(old,event({type:"kick"}));old.res.end();leaveParty(old);players.delete(old.token)} // a stale or second window gives way
   if(players.size>=MAX_PLAYERS)return reply(res,503,{error:"The realm is full."});
   res.writeHead(200,{"content-type":"text/event-stream","cache-control":"no-cache","x-accel-buffering":"no"});
   const p={user,box,token:crypto.randomUUID(),peer:crypto.randomBytes(8).toString("hex"),res,sent:0,chats:0,cd:1,swing:0,fallen:0,ry:0,moved:Date.now(),budget:8};
   spawn(p);players.set(p.token,p);write(p,event({type:"welcome",peer:p.peer,token:p.token}));
-  req.on("close",()=>{forfeit(p,"left");players.delete(p.token)});
+  req.on("close",()=>{forfeit(p,"left");leaveParty(p);players.delete(p.token)});
 }
 
 async function send(req,res){
